@@ -1,0 +1,14 @@
+{
+  "num_classes": 100,
+  "test_clips": 100,
+  "cosface_centroid": {
+    "top1": 0.68,
+    "top3": 0.73,
+    "top5": 0.74
+  },
+  "siamese_pairwise_retrieval": {
+    "top1": 0.69,
+    "top3": 0.72,
+    "top5": 0.73
+  }
+}

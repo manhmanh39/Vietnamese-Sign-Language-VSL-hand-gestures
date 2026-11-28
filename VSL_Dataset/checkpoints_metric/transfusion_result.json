@@ -1,0 +1,9 @@
+{
+  "model": "vit_base_patch16_224",
+  "val_top1": 1.0,
+  "test": {
+    "top1": 0.98,
+    "top3": 0.99,
+    "top5": 0.99
+  }
+}

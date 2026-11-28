@@ -1,0 +1,13 @@
+{
+  "num_classes": 100,
+  "subcenter_arccos": {
+    "top1": 0.58,
+    "top3": 0.67,
+    "top5": 0.7
+  },
+  "siamese_gallery": {
+    "top1": 0.69,
+    "top3": 0.71,
+    "top5": 0.71
+  }
+}
