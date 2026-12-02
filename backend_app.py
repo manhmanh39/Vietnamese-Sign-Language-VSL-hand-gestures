@@ -15,6 +15,7 @@ import re
 import subprocess
 import tempfile
 import time
+import unicodedata
 import uuid
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -82,6 +83,7 @@ UNIFORM_POSE_TCN_CKPT_PATHS = (
 )
 FUSION_CKPT_PATH = ROOT / "checkpoints_fusion" / "fusion_viesign10k_best.pt"
 ISLR_MANIFEST_PATH = ROOT / "data" / "processed" / "islr_manifest.csv"
+TEXT_TO_SIGN_MANIFEST_PATH = ROOT / "data" / "processed" / "text_to_sign_manifest.csv"
 SKEL_MANIFEST_PATH = ROOT / "data" / "processed" / "skeleton_viesign10k" / "skeleton_viesign10k_manifest.csv"
 WEBCAM_CALIBRATION_PATH = ROOT / "research_reports" / "webcam_confidence_calibration.json"
 FRONTEND_DIR = ROOT / "frontend"
@@ -389,27 +391,36 @@ class VSLBackendService:
 
     def _build_gloss_media_index(self) -> Dict[str, Dict[str, str]]:
         index: Dict[str, Dict[str, str]] = {}
-        if not ISLR_MANIFEST_PATH.exists():
+        manifest_path = (
+            TEXT_TO_SIGN_MANIFEST_PATH
+            if TEXT_TO_SIGN_MANIFEST_PATH.is_file()
+            else ISLR_MANIFEST_PATH
+        )
+        if not manifest_path.is_file():
             return index
-        rgb_df = pd.read_csv(ISLR_MANIFEST_PATH)
+        rgb_df = pd.read_csv(manifest_path, dtype=str).fillna("")
         skel_map = {}
         if SKEL_MANIFEST_PATH.exists():
             s_df = pd.read_csv(SKEL_MANIFEST_PATH)
             skel_map = dict(zip(s_df["sample_id"], s_df["skeleton_path"]))
 
         for _, row in rgb_df.iterrows():
-            gloss = str(row.get("gloss_sequence", "")).strip().lower()
+            gloss = unicodedata.normalize(
+                "NFC", str(row.get("gloss", row.get("gloss_sequence", "")))
+            ).strip().lower()
             v_rel = str(row.get("video_path", "")).strip()
             sid = str(row.get("sample_id", "")).strip()
             s_rel = skel_map.get(sid, "")
             if not gloss or gloss in index:
                 continue
             v_abs = ROOT / v_rel
-            if v_abs.exists():
+            if v_abs.is_file():
                 index[gloss] = {
                     "video_path": str(v_abs),
                     "skeleton_path": str(ROOT / s_rel) if s_rel and (ROOT / s_rel).exists() else "",
                     "sample_id": sid,
+                    "source": str(row.get("source", "VieSign-10K")).strip() or "VieSign-10K",
+                    "license": str(row.get("license", "not_stated_in_local_metadata")).strip(),
                 }
         return index
 
@@ -870,17 +881,23 @@ class VSLBackendService:
         unmatched = conversion["unmatched_tokens"]
         aliases_applied = conversion["aliases_applied"]
         applied_rules = conversion["applied_rules"]
+        sources = {
+            gloss: self.gloss_media[gloss].get("source", "VieSign-10K")
+            for gloss in matched
+        }
         if not matched:
             return {
                 "status": "no_match",
                 "matched_glosses": [],
                 "gloss_sequence": [],
                 "rendered_glosses": [],
+                "failed_glosses": [],
                 "missing_avatar_glosses": [],
                 "unmatched_tokens": unmatched,
                 "unrecognized_tokens": conversion["unrecognized_tokens"],
                 "aliases_applied": aliases_applied,
                 "applied_rules": applied_rules,
+                "source": {},
                 "video_url": None,
                 "mode": mode,
                 "limitation_note": (
@@ -907,11 +924,13 @@ class VSLBackendService:
                     "matched_glosses": matched,
                     "gloss_sequence": matched,
                     "rendered_glosses": [],
+                    "failed_glosses": missing_avatar_glosses,
                     "missing_avatar_glosses": missing_avatar_glosses,
                     "unmatched_tokens": unmatched,
                     "unrecognized_tokens": conversion["unrecognized_tokens"],
                     "aliases_applied": aliases_applied,
                     "applied_rules": applied_rules,
+                    "source": sources,
                     "video_url": None,
                     "mode": mode,
                     "limitation_note": (
@@ -921,11 +940,19 @@ class VSLBackendService:
 
         out_name = f"t2v_{mode}_{uuid.uuid4().hex[:10]}.mp4"
         out_path = STATIC_OUT_DIR / out_name
+        failed_glosses = []
 
-        if mode == "avatar":
-            self._render_skeleton_avatar_mp4(rendered_glosses, out_path)
-        else:
-            self._concat_real_clips_mp4(rendered_glosses, out_path)
+        try:
+            if mode == "avatar":
+                self._render_skeleton_avatar_mp4(rendered_glosses, out_path)
+            else:
+                rendered_glosses, failed_glosses = self._concat_real_clips_mp4(
+                    rendered_glosses, out_path
+                )
+        except Exception:
+            failed_glosses = list(rendered_glosses)
+            rendered_glosses = []
+            out_path.unlink(missing_ok=True)
 
         notes = []
         if unmatched:
@@ -945,6 +972,10 @@ class VSLBackendService:
             notes.append(
                 f"Thiếu pose để vẽ avatar cho: {', '.join(missing_avatar_glosses)}."
             )
+        if failed_glosses:
+            notes.append(
+                f"Không render được clip cho: {', '.join(failed_glosses)}."
+            )
         if mode == "avatar":
             notes.append(
                 "Đây là avatar 2D chuyển động từ keypoint có sẵn, không phải mô hình sinh ngôn ngữ ký hiệu."
@@ -961,25 +992,35 @@ class VSLBackendService:
                 f"({', '.join(rendered_glosses)})."
             )
         return {
-            "status": "partial" if unmatched or missing_avatar_glosses else "ok",
+            "status": "partial" if unmatched or missing_avatar_glosses or failed_glosses else "ok",
             "matched_glosses": matched,
             "gloss_sequence": matched,
             "rendered_glosses": rendered_glosses,
+            "failed_glosses": failed_glosses,
             "missing_avatar_glosses": missing_avatar_glosses,
             "unmatched_tokens": unmatched,
             "unrecognized_tokens": conversion["unrecognized_tokens"],
             "aliases_applied": aliases_applied,
             "applied_rules": applied_rules,
-            "video_url": f"/static/{out_name}",
+            "source": sources,
+            "video_url": f"/static/{out_name}" if rendered_glosses else None,
             "mode": mode,
             "limitation_note": note,
         }
 
-    def _concat_real_clips_mp4(self, glosses: List[str], out_path: Path) -> None:
+    def _concat_real_clips_mp4(
+        self, glosses: List[str], out_path: Path
+    ) -> Tuple[List[str], List[str]]:
         temp_segments = []
+        rendered_glosses = []
+        failed_glosses = []
+        list_file = None
         try:
             for g in glosses:
-                src = self.gloss_media[g]["video_path"]
+                src = self.gloss_media.get(g, {}).get("video_path", "")
+                if not src or not Path(src).is_file():
+                    failed_glosses.append(g)
+                    continue
                 seg = Path(tempfile.gettempdir()) / f"seg_{uuid.uuid4().hex[:8]}.mp4"
                 cmd = [
                     "ffmpeg", "-y", "-i", src,
@@ -987,8 +1028,17 @@ class VSLBackendService:
                     "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-an",
                     str(seg),
                 ]
-                subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                try:
+                    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except Exception:
+                    failed_glosses.append(g)
+                    seg.unlink(missing_ok=True)
+                    continue
                 temp_segments.append(seg)
+                rendered_glosses.append(g)
+
+            if not temp_segments:
+                return [], failed_glosses
 
             list_file = Path(tempfile.gettempdir()) / f"concat_{uuid.uuid4().hex[:8]}.txt"
             list_file.write_text("\n".join(f"file '{s}'" for s in temp_segments), encoding="utf-8")
@@ -997,8 +1047,13 @@ class VSLBackendService:
                 "-i", str(list_file), "-c", "copy", str(out_path),
             ]
             subprocess.run(cmd_concat, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            list_file.unlink(missing_ok=True)
+            return rendered_glosses, failed_glosses
+        except Exception:
+            out_path.unlink(missing_ok=True)
+            return [], list(dict.fromkeys([*failed_glosses, *rendered_glosses]))
         finally:
+            if list_file is not None:
+                list_file.unlink(missing_ok=True)
             for s in temp_segments:
                 s.unlink(missing_ok=True)
 
@@ -1136,11 +1191,7 @@ class VSLBackendService:
 def create_app(service: Optional[VSLBackendService] = None) -> Flask:
     app = Flask(__name__, static_folder=str(FRONTEND_DIR), static_url_path="")
     svc = service or VSLBackendService()
-    stream_smoother = WebcamStreamSmoother(
-        confidence_threshold=CONFIDENCE_THRESHOLD,
-        min_votes=1,
-        release_after_misses=3,
-    )
+    stream_smoother = WebcamStreamSmoother(confidence_threshold=CONFIDENCE_THRESHOLD)
     stream_pose_cache = (
         WebcamPoseSessionCache(
             svc._create_realtime_holistic,

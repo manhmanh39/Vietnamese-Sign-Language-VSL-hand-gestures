@@ -2,10 +2,12 @@
 
 import base64
 import json
+import time
 import unittest
 import unicodedata
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -218,6 +220,78 @@ class TestVSLFullStack(unittest.TestCase):
             ["R_S2G_FREQUENCY"],
         )
         self.assertEqual(data["unmatched_tokens"], [])
+
+    def test_text_to_sign_expanded_manifest_reports_sources_and_latency(self):
+        cases = [
+            ("mẹ hát", ["mẹ", "hát"]),
+            ("hôm nay mẹ hát", ["hôm nay", "mẹ", "hát"]),
+            ("chị xem ti-vi", ["chị", "xem", "ti-vi"]),
+            ("em không hiểu", ["em", "không hiểu"]),
+            ("địa chỉ", ["địa chỉ"]),
+            ("tiếp tân", ["tiếp tân"]),
+            ("tỉnh", ["tỉnh"]),
+        ]
+        for text, expected_glosses in cases:
+            started = time.perf_counter()
+            response = self.client.post(
+                "/api/v1/text-to-sign",
+                data=json.dumps({"text": text, "mode": "video"}),
+                content_type="application/json",
+            )
+            elapsed = time.perf_counter() - started
+            data = response.get_json() or {}
+            sources = data.get("source", {})
+            source_names = sorted(set(sources.values()))
+            passed = (
+                response.status_code == 200
+                and data.get("status") == "ok"
+                and data.get("matched_glosses") == expected_glosses
+                and data.get("rendered_glosses") == data.get("matched_glosses")
+                and not data.get("unmatched_tokens")
+                and not data.get("failed_glosses")
+                and elapsed <= 30
+            )
+            print(
+                f"{text} | {data.get('status', 'http_error')} | "
+                f"{data.get('matched_glosses', [])} | {source_names} | "
+                f"{'PASS' if passed else 'FAIL'} ({elapsed:.2f}s)"
+            )
+            self.assertTrue(passed, f"Text-to-Sign failed for {text}: {data}")
+            self.assertEqual(set(sources), set(data["matched_glosses"]))
+
+        text = "khong_ton_tai_gloss_xyz"
+        response = self.client.post(
+            "/api/v1/text-to-sign",
+            data=json.dumps({"text": text, "mode": "video"}),
+            content_type="application/json",
+        )
+        data = response.get_json() or {}
+        passed = (
+            response.status_code == 200
+            and data.get("status") == "no_match"
+            and text in data.get("unmatched_tokens", [])
+        )
+        print(
+            f"{text} | {data.get('status', 'http_error')} | "
+            f"{data.get('matched_glosses', [])} | [] | "
+            f"{'PASS' if passed else 'FAIL'}"
+        )
+        self.assertTrue(passed, f"Unsupported input was not handled: {data}")
+
+    def test_text_to_sign_clip_failure_returns_partial(self):
+        with patch("backend_app.subprocess.run", side_effect=RuntimeError("ffmpeg failed")):
+            response = self.client.post(
+                "/api/v1/text-to-sign",
+                data=json.dumps({"text": "địa chỉ", "mode": "video"}),
+                content_type="application/json",
+            )
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertEqual(data["status"], "partial")
+        self.assertEqual(data["matched_glosses"], ["địa chỉ"])
+        self.assertEqual(data["rendered_glosses"], [])
+        self.assertEqual(data["failed_glosses"], ["địa chỉ"])
+        self.assertEqual(data["source"]["địa chỉ"], "SignConnect")
 
     def test_translate_gloss_sequence_applies_rules_to_full_context(self):
         response = self.client.post(

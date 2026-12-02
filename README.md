@@ -3,7 +3,7 @@
 This repository packages an inference-only research demo for 420 isolated Vietnamese signs. It provides three browser demos from one local Flask server:
 
 - **Video to text:** upload an isolated-sign clip for a gloss prediction, confidence, Top-5, and heuristic Vietnamese rendering.
-- **Text to sign:** concatenate licensed VieSign-10K clips, or animate a 2D keypoint avatar, for the glosses available locally.
+- **Text to sign:** map Vietnamese input to locally available glosses, apply a small auditable set of conservative ordering rules, then concatenate dataset clips or animate a 2D keypoint avatar.
 - **Webcam:** capture browser frames and run the local recognizer; an optional segmented mode lets users record one sign at a time and choose from the model's Top-5 candidates.
 
 This is research software, not a translation or interpretation service. Continuous-sign decoding is a sliding-window heuristic and has not been evaluated as CSLR.
@@ -43,7 +43,18 @@ No videos, pose caches, raw datasets, or intermediate training outputs are inclu
 
 ## Optional data for Text-to-Sign clips and avatar motion
 
-Video-to-Text and Webcam work immediately after the fresh install. Text-to-Sign requires the source dataset and generated local manifests/pose files; these are intentionally separate because of size and data rights.
+Video-to-Text and Webcam work immediately after the fresh install. `data/processed/text_to_sign_manifest.csv` provides the Text-to-Sign gloss index, but the referenced source videos are not included in Git. Its 3,463 unique glosses comprise 420 primary VieSign-10K glosses and 3,043 additional SignConnect glosses. The backend prefers this manifest when present and falls back to `data/processed/islr_manifest.csv` if it is absent. Avatar rendering still requires local skeleton/keypoint files; SignConnect-only entries render in video mode.
+
+Dataset audit for local Text-to-Sign media:
+
+| Dataset | Glosses | Clips | Local video path | License / use |
+| --- | ---: | ---: | --- | --- |
+| VieSign-10K | 420 in the Task 1 manifest | 4,775 manifest rows | `VSL_Dataset/VieSign-10K/VieSign10K/video_raw/{sample_id}.mp4` | License is not stated in local metadata; follow the source [Zenodo terms](https://zenodo.org/records/17943573). |
+| SignConnect | 3,314 | 4,362; all local files validated | `VSL_Dataset/SignConnect/Videos/{VIDEO}` | MIT in the local dataset README. Only glosses absent from VieSign are added. |
+| QIPEDC | 3,314 | 4,362 manifest rows reference existing clips | `VSL_Dataset/videos/QIPEDC/{source_sample_id}.mp4`; `QIPEDC_Dataset/` itself contains metadata and audit images, not video | `license_status=not_checked` and labels are `unverified`; excluded pending rights and label review. |
+| TUDIEN | 5,194 among rows with local media | 7,741 manifest rows reference existing files (7,810 source rows) | `VSL_Dataset/videos/TUDIEN/{video_id}.mp4` | `license_status=not_checked`; excluded pending rights and label review. |
+
+The expanded CSV uses NFC/lowercase gloss keys, retains the first valid clip per gloss, and records the source/license. Do not copy dataset videos into Git. `build_signconnect_adapter.py` is for the overlapping recognition-training subset, not this Text-to-Sign inventory. `crawl_qipedc_api.py` and `crawl_qipedc_dictionary.py` collect QIPEDC metadata; `download_all_vsl_media.py` fetches media described by `VSL_Dataset/master_manifest_normalized.csv`. QIPEDC and TUDIEN remain excluded from the expanded manifest until rights and label accuracy are reviewed.
 
 After confirming the [VieSign-10K Zenodo terms](https://zenodo.org/records/17943573), download it with the included helper, then build the local indexes:
 
@@ -63,7 +74,7 @@ Start the server:
 python backend_app.py --host 127.0.0.1 --port 8000
 ```
 
-Open <http://127.0.0.1:8000> and use the **Video to Text**, **Text to Sign**, and **Webcam / Video Replay** tabs. Text-to-Sign defaults to a stylized 2D avatar animated from existing pose sequences; it is not a generative signing model. The webcam panel accepts a local MP4/WebM replay file. For more controlled webcam phrases, start a separate recording for each sign, finish it, and select a Top-5 candidate to append to the gloss sequence; this is manual segmentation, not continuous sentence recognition. For command-line checks in a second terminal:
+Open <http://127.0.0.1:8000> and use the **Video to Text**, **Text to Sign**, and **Webcam / Video Replay** tabs. Text-to-Sign first matches longest phrases from the local gloss inventory, then applies conservative, reported Vietnamese-to-gloss heuristics for thanking, frequency adverbs, negation, wh-questions, and time-topic order. The result panel shows the produced gloss sequence, applied rules, and unsupported words. These rules are not a complete or linguistically validated VSL grammar; a rule is applied only when its required gloss assets are available. Text-to-Sign defaults to a stylized 2D avatar animated from existing pose sequences; it is not a generative signing model. The webcam panel accepts a local MP4/WebM replay file. For more controlled webcam phrases, start a separate recording for each sign, finish it, and select a Top-5 candidate to append to the gloss sequence; this is manual segmentation, not continuous sentence recognition. For command-line checks in a second terminal:
 
 Video-to-Text and Webcam default to the corrected RGB/ST-GCN/Pose-TCN probability ensemble. A preprocessing audit found that detected MediaPipe hand coordinates had zero visibility values in the saved skeletons; both skeleton normalizers therefore masked the hand coordinates. The corrected pipeline marks detected hands visible and interpolates gaps of at most two frames only when bounded by detections. The ST-GCN and two Pose-TCN checkpoints were retrained with this same preprocessing.
 
@@ -96,6 +107,34 @@ Docker builds receive the LFS-resolved checkpoint files only when the repository
 ## Experiments and reproducibility
 
 The evaluation protocol and the existing held-out results are described in [RESULTS.md](RESULTS.md). Run evaluation only when the local source videos and pose cache are available; the evaluator deliberately stops if an asset is missing rather than scoring a zero-filled fallback.
+
+### HTV sentence-level translation experiment
+
+The local ViSL-News/HTV source videos can support an experimental sentence-level video-to-Vietnamese task. This is separate from the 420-class isolated-sign recognizer and is not connected to the webcam or the three demo tabs. The source videos and derived weights are not redistributed; obtain and use them only under the dataset/source-video terms. The metadata transcripts are partly ASR-derived, and this experiment groups by actual HTV `video_id` to keep source videos disjoint across splits.
+
+With the dataset and HTV source files already present under `VSL_Dataset/ViSL-News/`, activate the project environment and run:
+
+```bash
+source .venv/bin/activate
+python -c "from huggingface_hub import snapshot_download; print(snapshot_download('google/mt5-small', revision='73fb5dbe4756edadc8fbe8c769b0a109493acf7a'))"
+python scripts/prepare_htv_slt.py
+python scripts/train_htv_video_to_text.py
+```
+
+The default bounded run uses up to 4,000 training clips, 256 validation clips, 256 test clips, and two epochs. It reuses the included RGB sign-recognition backbone and the locally cached `google/mt5-small` checkpoint; it does not download assets. The output manifest, trained weights, metrics, and test predictions are written under the ignored `results/htv_slt/` directory. To use every available training row, pass `--train-limit 0`; full-dataset training requires substantially more time and memory.
+
+The local preparation retained 25,266 of 26,395 metadata rows after requiring a downloaded source video and timestamps within that video's duration; 310 rows lacked a usable source file, 815 exceeded the local video's duration, and four had no source mapping. A bounded continuation trained on 8,000 clips and evaluated on 512 source-disjoint test clips had word error rate **1.649** and exact sentence match **0/512**. The generated text repeated phrases, so this model was **not integrated into the demo or webcam**. This experiment is a negative result, not a Vietnamese Sign Language translation system.
+
+To reproduce that continuation after the default run:
+
+```bash
+python scripts/train_htv_video_to_text.py \
+  --train-limit 8000 --validation-limit 512 --test-limit 512 --epochs 2 \
+  --resume-checkpoint results/htv_slt/htv_video_to_text.pt \
+  --output-dir results/htv_slt_8k
+```
+
+Its checkpoint, metrics, and predictions are written under the ignored `results/htv_slt_8k/` directory. The source-disjoint split separates videos, not signers: all five signers occur across splits. Because the transcript labels are ASR-derived and need not exactly match the interpreter's signs, and the evaluated model remains poor, do not use this experiment for live sentence recognition.
 
 ```bash
 python3 scripts/audit_evaluation_setup.py
