@@ -7,7 +7,7 @@ import json
 import time
 import urllib.request
 from pathlib import Path
-from typing import Dict, Iterable, List, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -24,6 +24,7 @@ MODEL_OUTPUT_NAMES = {
     "rgb": "rgb",
     "pose": "uniform_pose_tcn",
     "spatial_dg": "uniform_pose_rgb_ensemble",
+    "tuned_fusion": "validation_tuned_fusion",
 }
 
 
@@ -160,15 +161,33 @@ def expected_calibration_error(
     return float(error)
 
 
-def accuracy_metrics(probabilities: np.ndarray, labels: np.ndarray) -> Dict[str, float]:
+def accuracy_metrics(
+    probabilities: np.ndarray,
+    labels: np.ndarray,
+    valid_predictions: Optional[np.ndarray] = None,
+) -> Dict[str, float]:
+    if valid_predictions is None:
+        valid_predictions = np.ones(len(labels), dtype=bool)
     predictions = probabilities.argmax(axis=1)
-    top5 = np.argpartition(probabilities, -5, axis=1)[:, -5:]
+    top_k = min(5, probabilities.shape[1])
+    top5 = np.argpartition(probabilities, -top_k, axis=1)[:, -top_k:]
+    valid_predictions = np.asarray(valid_predictions, dtype=bool)
+    if valid_predictions.shape != labels.shape:
+        raise ValueError("valid_predictions must have the same shape as labels.")
+    metric_predictions = predictions.copy()
+    metric_predictions[~valid_predictions] = -1
     _, _, macro_f1, _ = precision_recall_fscore_support(
-        labels, predictions, average="macro", zero_division=0
+        labels,
+        metric_predictions,
+        labels=np.arange(probabilities.shape[1]),
+        average="macro",
+        zero_division=0,
     )
     return {
-        "top1": float((predictions == labels).mean()),
-        "top5": float((top5 == labels[:, None]).any(axis=1).mean()),
+        "top1": float((valid_predictions & (predictions == labels)).mean()),
+        "top5": float(
+            (valid_predictions & (top5 == labels[:, None]).any(axis=1)).mean()
+        ),
         "macro_f1": float(macro_f1),
     }
 
@@ -248,6 +267,10 @@ def main() -> None:
         "loaded_models", []
     ):
         raise RuntimeError(f"RGB+Pose TCN ensemble is not loaded by the API: {health}")
+    if "tuned_fusion" in args.models and "validation_tuned_fusion" not in health.get(
+        "loaded_models", []
+    ):
+        raise RuntimeError(f"Validation-tuned fusion is not loaded by the API: {health}")
     if "pose" in args.models and "pose" not in health.get("loaded_models", []):
         raise RuntimeError(f"Uniform-pose TCN checkpoints are not loaded by the API: {health}")
 
@@ -297,7 +320,7 @@ def main() -> None:
             if rgb_frames is None or not len(rgb_frames) or np.all(rgb_frames == 0):
                 raise ValueError(f"Could not sample RGB frames from {video_path}")
             pose_frames = None
-            if any(model in pending for model in ("pose", "spatial_dg")):
+            if any(model in pending for model in ("pose", "spatial_dg", "tuned_fusion")):
                 pose_frames = load_pose_frames(video_path)
             encoded_rgb, rgb_encode_ms = encode_frames(
                 rgb_frames, jpeg_quality=args.jpeg_quality
@@ -311,7 +334,7 @@ def main() -> None:
                 "include_scores": True,
                 "reset_pose_tracker": not args.keep_pose_tracker,
             }
-            if any(model in ("pose", "spatial_dg") for model in pending):
+            if any(model in ("pose", "spatial_dg", "tuned_fusion") for model in pending):
                 payload["pose_frames"] = encoded_pose
             encoded_payload = json.dumps(payload).encode("utf-8")
             api_request = urllib.request.Request(
@@ -335,7 +358,10 @@ def main() -> None:
                         f"API omitted {model} prediction for {sample_id}."
                     )
                 raw_probabilities = result.get("raw_class_probabilities")
-                if not isinstance(raw_probabilities, list) or len(raw_probabilities) != 420:
+                prediction_status = result.get("status", "recognized")
+                if prediction_status == "no_match":
+                    raw_probabilities = [0.0] * 420
+                elif not isinstance(raw_probabilities, list) or len(raw_probabilities) != 420:
                     raise RuntimeError(
                         f"API did not return 420 raw probabilities for {sample_id}/{model}."
                     )
@@ -345,6 +371,7 @@ def main() -> None:
                     "expected_gloss": str(row.gloss_sequence),
                     "model": model,
                     "model_used": result["model_used"],
+                    "prediction_status": prediction_status,
                     "raw_class_probabilities": raw_probabilities,
                     "raw_confidence": result["raw_confidence"],
                     "preprocessing_ms": result["preprocessing_latency_ms"],
@@ -372,6 +399,12 @@ def main() -> None:
         raw_probabilities = np.asarray(
             [item["raw_class_probabilities"] for item in items], dtype=np.float64
         )
+        valid_predictions = np.asarray(
+            [item.get("prediction_status", "recognized") != "no_match" for item in items],
+            dtype=bool,
+        )
+        if not valid_predictions.any():
+            raise RuntimeError(f"No valid predictions were returned for model {model}.")
         timed_items = [item for item in items if not item["warmup"]]
         request_times = [float(item["request_roundtrip_ms"]) for item in timed_items]
         preprocessing_times = [float(item["preprocessing_ms"]) for item in timed_items]
@@ -381,35 +414,58 @@ def main() -> None:
             float(item["rgb_encode_ms"]) + float(item["pose_encode_ms"])
             for item in items
         ]
-        raw_metrics = accuracy_metrics(raw_probabilities, labels)
-        temperature = fit_temperature(raw_probabilities, labels)
+        raw_metrics = accuracy_metrics(
+            raw_probabilities, labels, valid_predictions
+        )
+        conditional_raw_metrics = accuracy_metrics(
+            raw_probabilities[valid_predictions], labels[valid_predictions]
+        )
+        temperature = fit_temperature(
+            raw_probabilities[valid_predictions], labels[valid_predictions]
+        )
         calibrated = calibrated_probabilities(raw_probabilities, temperature)
         confidence = calibrated.max(axis=1)
-        threshold = float(np.quantile(confidence, 1.0 - args.target_coverage))
-        accepted = confidence >= threshold
+        threshold = float(
+            np.quantile(
+                confidence[valid_predictions], 1.0 - args.target_coverage
+            )
+        )
+        accepted = valid_predictions & (confidence >= threshold)
         calibration_models[MODEL_OUTPUT_NAMES[model]] = {
             "temperature": temperature,
             "threshold": threshold,
             "target_coverage": args.target_coverage,
-            "calibration_samples": len(labels),
+            "target_coverage_population": "valid_predictions",
+            "calibration_samples": int(valid_predictions.sum()),
         }
         selective_metrics = accuracy_metrics(calibrated[accepted], labels[accepted])
         total_requests = len(items)
         result_models[model] = {
             "model_used": items[-1]["model_used"],
             "samples": total_requests,
+            "no_match_samples": int((~valid_predictions).sum()),
+            "prediction_coverage": float(valid_predictions.mean()),
             "accuracy": raw_metrics,
+            "accuracy_on_predictions": conditional_raw_metrics,
             "calibration": {
                 "temperature": temperature,
                 "abstention_threshold": threshold,
                 "target_coverage": args.target_coverage,
+                "target_coverage_population": "valid_predictions",
                 "actual_coverage": float(accepted.mean()),
+                "coverage_among_predictions": float(
+                    accepted.sum() / valid_predictions.sum()
+                ),
                 "selective_accuracy": float(
                     (calibrated.argmax(axis=1)[accepted] == labels[accepted]).mean()
                 ),
                 "selective_macro_f1": selective_metrics["macro_f1"],
-                "raw_ece": expected_calibration_error(raw_probabilities, labels),
-                "calibrated_ece": expected_calibration_error(calibrated, labels),
+                "raw_ece": expected_calibration_error(
+                    raw_probabilities[valid_predictions], labels[valid_predictions]
+                ),
+                "calibrated_ece": expected_calibration_error(
+                    calibrated[valid_predictions], labels[valid_predictions]
+                ),
             },
             "latency_ms": {
                 "request_to_response_p50": percentile(request_times, 50),
@@ -480,15 +536,20 @@ def main() -> None:
     output_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     if args.write_calibration:
         calibration_path = ROOT / "research_reports" / "webcam_confidence_calibration.json"
+        calibration_protocol = (
+            "Temperature scaling is fit on valid predictions on the complete "
+            "validation split; thresholds target 80% coverage among valid predictions. "
+            "No-hand clips remain abstentions."
+        )
+        existing_calibration = (
+            json.loads(calibration_path.read_text(encoding="utf-8"))
+            if calibration_path.exists()
+            else {"models": {}}
+        )
+        existing_calibration["protocol"] = calibration_protocol
+        existing_calibration.setdefault("models", {}).update(calibration_models)
         calibration_path.write_text(
-            json.dumps(
-                {
-                    "protocol": "Temperature scaling and 80% target coverage fitted on validation only.",
-                    "models": calibration_models,
-                },
-                ensure_ascii=False,
-                indent=2,
-            ),
+            json.dumps(existing_calibration, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
         result["calibration_path"] = str(calibration_path.relative_to(ROOT))

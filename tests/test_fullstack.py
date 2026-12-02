@@ -18,10 +18,23 @@ sys.path.insert(0, str(ROOT))
 from src.models.fusion.fusion import CrossModalFusionVSL
 from train_sign_recognition_model import sample_video_frames
 from train_skeleton_islr import load_mediapipe_npz
-from backend_app import VSLBackendService, create_app
+from train_skeleton_stgcn_dg import augment_and_normalize
+from train_pose_temporal_uniform_v4 import uniform_normalize
+from hand_keypoint_preprocessing import repair_hand_keypoints
+from backend_app import VSLBackendService, create_app, sample_webcam_pose_frames
 
 
 class TestVSLFullStack(unittest.TestCase):
+    def test_webcam_pose_sampling_matches_training_stride(self):
+        frames = np.arange(20, dtype=np.uint8).reshape(20, 1, 1, 1)
+
+        sampled = sample_webcam_pose_frames(frames)
+        short = sample_webcam_pose_frames(frames[:4])
+
+        np.testing.assert_array_equal(
+            sampled[:, 0, 0, 0], np.arange(0, 20, 4)
+        )
+        np.testing.assert_array_equal(short, frames[:4])
     @classmethod
     def setUpClass(cls):
         cls.service = VSLBackendService()
@@ -47,6 +60,35 @@ class TestVSLFullStack(unittest.TestCase):
         out = model(rgb, skel)
         self.assertEqual(out.shape, (2, 420))
 
+    def test_detected_hand_visibility_is_repaired_and_short_gaps_interpolated(self):
+        keypoints = np.zeros((5, 75, 3), dtype=np.float32)
+        landmarks = np.arange(21, dtype=np.float32)
+        for frame, x_shift in ((0, 0.0), (2, 0.2)):
+            keypoints[frame, 33:54, 0] = 0.3 + landmarks * 0.001 + x_shift
+            keypoints[frame, 33:54, 1] = 0.4 + landmarks * 0.001
+
+        repaired = repair_hand_keypoints(keypoints)
+        self.assertTrue(np.all(repaired[[0, 1, 2], 33:54, 2] == 1.0))
+        self.assertTrue(
+            np.allclose(
+                repaired[1, 33:54, 0],
+                (repaired[0, 33:54, 0] + repaired[2, 33:54, 0]) / 2,
+            )
+        )
+        self.assertTrue(np.all(repaired[:, 54:75, 2] == 0.0))
+
+        pose_features = uniform_normalize(
+            keypoints, seq_len=5, repair_hand_visibility=True
+        )
+        stgcn_features = augment_and_normalize(
+            keypoints,
+            seq_len=5,
+            is_train=False,
+            repair_hand_visibility=True,
+        )
+        self.assertTrue(np.any(np.abs(pose_features[:, 33:54, :2]) > 1e-6))
+        self.assertTrue(np.any(np.abs(stgcn_features[:, 33:54, :2]) > 1e-6))
+
     def test_03_missing_checkpoint_error(self):
         with self.assertRaises(FileNotFoundError):
             VSLBackendService(rgb_ckpt_path=ROOT / "checkpoints_combined_resnet50" / "nonexistent.pt")
@@ -63,6 +105,12 @@ class TestVSLFullStack(unittest.TestCase):
         self.assertIn("uniform_pose_rgb_ensemble", data["loaded_models"])
         self.assertEqual(data["default_recognizer"], "validation_tuned_fusion")
         self.assertEqual(data["webcam_recognizer"], "validation_tuned_fusion")
+        self.assertIn(
+            "stgcn_dg_handfix_spatial_seed42_best.pt",
+            data["skeleton_checkpoints"],
+        )
+        self.assertTrue(self.service.stgcn_hand_visibility_repaired)
+        self.assertTrue(self.service.uniform_pose_hand_visibility_repaired)
 
         r2 = self.client.get("/api/v1/labels")
         self.assertEqual(r2.status_code, 200)
@@ -91,6 +139,28 @@ class TestVSLFullStack(unittest.TestCase):
         self.assertEqual(r_empty.status_code, 400)
 
     def test_06_text_to_sign_real_and_partial(self):
+        matched, unmatched, aliases = self.service.match_text_to_glosses(
+            "tôi yêu dseb65b"
+        )
+        self.assertEqual(matched, ["thương yêu"])
+        self.assertEqual(unmatched, ["tôi", "dseb65b"])
+        self.assertEqual(
+            aliases,
+            [{"input": "yêu", "gloss": "thương yêu"}],
+        )
+        phrase_response = self.client.post(
+            "/api/v1/text-to-sign",
+            data=json.dumps({"text": "tôi yêu dseb65b"}),
+            content_type="application/json",
+        )
+        self.assertEqual(phrase_response.status_code, 200)
+        phrase_data = phrase_response.get_json()
+        self.assertEqual(phrase_data["mode"], "avatar")
+        self.assertEqual(phrase_data["status"], "partial")
+        self.assertEqual(phrase_data["rendered_glosses"], ["thương yêu"])
+        self.assertEqual(phrase_data["unmatched_tokens"], ["tôi", "dseb65b"])
+        self.assertTrue(phrase_data["video_url"])
+
         r = self.client.post(
             "/api/v1/text-to-sign",
             data=json.dumps({"text": "tự tin xyz_khong_ton_tai", "mode": "video"}),
@@ -163,6 +233,10 @@ class TestVSLFullStack(unittest.TestCase):
         )
         self.assertEqual(extracted[33, 2], 0.0)
         self.assertTrue(VSLBackendService._has_detected_hands(extracted[None, ...]))
+        self.assertEqual(
+            VSLBackendService._detected_hand_sides(extracted[None, ...]),
+            {"left": True, "right": False},
+        )
 
         pose_service = object.__new__(VSLBackendService)
         pose_service.device = torch.device("cpu")
@@ -196,7 +270,9 @@ class TestVSLFullStack(unittest.TestCase):
             content_type="application/json",
         )
         self.assertEqual(response.status_code, 200)
-        video_path = ROOT / "frontend" / response.get_json()["video_url"].lstrip("/")
+        data = response.get_json()
+        self.assertEqual(data["rendered_glosses"], ["tự tin"])
+        video_path = ROOT / "frontend" / data["video_url"].lstrip("/")
         capture = cv2.VideoCapture(str(video_path))
         try:
             self.assertTrue(capture.isOpened())
@@ -205,6 +281,16 @@ class TestVSLFullStack(unittest.TestCase):
             self.assertEqual(frame.shape[2], 3)
         finally:
             capture.release()
+
+    def test_10_avatar_without_pose_returns_explicit_no_match(self):
+        service = object.__new__(VSLBackendService)
+        service.gloss_media = {"sample": {"video_path": "", "skeleton_path": ""}}
+
+        result = service.render_text_to_video("sample", mode="avatar")
+
+        self.assertEqual(result["status"], "no_match")
+        self.assertIsNone(result["video_url"])
+        self.assertEqual(result["missing_avatar_glosses"], ["sample"])
 
 
 if __name__ == "__main__":

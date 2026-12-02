@@ -35,12 +35,16 @@ def check_pose_normalization(manifest):
     row = manifest.iloc[0]
     path = local_path(row.get("skeleton_path_skeleton", row["skeleton_path"]))
     keypoints = np.load(path)["keypoints"].astype(np.float32)
-    evaluated = uniform_normalize(keypoints, seq_len=32)
-    inference = uniform_normalize(keypoints, seq_len=32)
+    evaluated = uniform_normalize(
+        keypoints, seq_len=32, repair_hand_visibility=True
+    )
+    inference = uniform_normalize(
+        keypoints, seq_len=32, repair_hand_visibility=True
+    )
     shared = evaluated.shape == (32, 75, 7) and np.isfinite(evaluated).all()
     return shared and np.array_equal(evaluated, inference), (
         f"shared normalizer output shape {evaluated.shape}; "
-        "training, evaluation, and inference use uniform_normalize"
+        "training, evaluation, and inference use hand-repaired uniform_normalize"
     )
 
 
@@ -48,10 +52,14 @@ def check_scale_invariance(manifest):
     row = manifest.iloc[0]
     path = local_path(row.get("skeleton_path_skeleton", row["skeleton_path"]))
     keypoints = np.load(path)["keypoints"].astype(np.float32)
-    original = uniform_normalize(keypoints, seq_len=32)
+    original = uniform_normalize(
+        keypoints, seq_len=32, repair_hand_visibility=True
+    )
     transformed = keypoints.copy()
     transformed[:, :, :2] = transformed[:, :, :2] * 1.7 + np.array([0.17, -0.13], dtype=np.float32)
-    normalized = uniform_normalize(transformed, seq_len=32)
+    normalized = uniform_normalize(
+        transformed, seq_len=32, repair_hand_visibility=True
+    )
     visible = original[:, :, 2] >= 0.3
     xy_velocity_acceleration = [0, 1, 3, 4, 5, 6]
     difference = (

@@ -17,18 +17,21 @@ from torch.utils.data import DataLoader, TensorDataset
 
 from train_phase5a_imbalance import gpu_spatial_augment
 from train_pose_temporal_transformer import PoseTemporalTCN
+from hand_keypoint_preprocessing import repair_hand_keypoints
 
 ROOT = Path(__file__).resolve().parent
 SKELETON_MANIFEST = ROOT / "data/processed/skeleton_viesign10k/skeleton_viesign10k_manifest.csv"
 ISLR_MANIFEST = ROOT / "data/processed/islr_manifest.csv"
-OUT_DIR = ROOT / "research_checkpoints/pose_temporal_uniform_v4"
-REPORT_DIR = ROOT / "research_reports/pose_temporal_uniform_v4"
+OUT_DIR = ROOT / "research_checkpoints/pose_temporal_uniform_v4_handfix"
+REPORT_DIR = ROOT / "research_reports/pose_temporal_uniform_v4_handfix"
 
 
-def uniform_normalize(kp, seq_len=32):
+def uniform_normalize(kp, seq_len=32, repair_hand_visibility=False):
     kp = np.nan_to_num(kp.astype(np.float32), nan=0.0)
     if len(kp) == 0:
         return np.zeros((seq_len, 75, 7), dtype=np.float32)
+    if repair_hand_visibility:
+        kp = repair_hand_keypoints(kp)
     indices = np.linspace(0, len(kp) - 1, seq_len)
     low = np.floor(indices).astype(int)
     high = np.ceil(indices).astype(int)
@@ -53,7 +56,12 @@ def uniform_normalize(kp, seq_len=32):
 
 
 def load_features(df):
-    values = [uniform_normalize(np.load(ROOT / p)["keypoints"]) for p in df["skeleton_path"]]
+    values = [
+        uniform_normalize(
+            np.load(ROOT / p)["keypoints"], repair_hand_visibility=True
+        )
+        for p in df["skeleton_path"]
+    ]
     return torch.from_numpy(np.stack(values)).float()
 
 
@@ -158,7 +166,21 @@ def main():
         print(json.dumps(history[-1], ensure_ascii=False), flush=True)
         if score > best_score:
             best_score = score; stale = 0
-            torch.save({"architecture":"Pose Temporal TCN uniform v4","augmentation":"spatial" if args.spatial_augmentation else "none","seed":args.seed,"epoch":epoch,"model_state_dict":model.state_dict(),"val_metrics":val_metrics,"validation_score":score}, best_path)
+            torch.save(
+                {
+                    "architecture": "Pose Temporal TCN uniform v4",
+                    "augmentation": (
+                        "spatial" if args.spatial_augmentation else "none"
+                    ),
+                    "seed": args.seed,
+                    "epoch": epoch,
+                    "model_state_dict": model.state_dict(),
+                    "val_metrics": val_metrics,
+                    "validation_score": score,
+                    "hand_keypoints_repaired": True,
+                },
+                best_path,
+            )
         else:
             stale += 1
         if stale >= args.patience:

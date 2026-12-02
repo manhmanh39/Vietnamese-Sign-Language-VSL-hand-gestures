@@ -43,7 +43,10 @@ def create_holistic_tracker():
 
 def extract_one_video(video_path: Path, frame_step: int = 5):
     """Return a (T,75,3) array of normalized landmarks.
-    Missing detections → zeros. Visibility is the confidence (or 0 if unavailable)."""
+    Missing detections are zeroed. Pose visibility uses MediaPipe confidence;
+    detected hand landmarks are marked visible because their visibility field is
+    not a reliable per-landmark confidence.
+    """
     if frame_step < 1:
         raise ValueError("frame_step must be at least 1.")
     cap = cv2.VideoCapture(str(video_path))
@@ -77,13 +80,13 @@ def extract_one_video(video_path: Path, frame_step: int = 5):
                 for i, lm in enumerate(results.left_hand_landmarks.landmark):
                     kp[33 + i, 0] = lm.x
                     kp[33 + i, 1] = lm.y
-                    kp[33 + i, 2] = getattr(lm, "visibility", 1.0)
+                    kp[33 + i, 2] = 1.0
             # Right hand: indices 54‑74
             if results.right_hand_landmarks:
                 for i, lm in enumerate(results.right_hand_landmarks.landmark):
                     kp[54 + i, 0] = lm.x
                     kp[54 + i, 1] = lm.y
-                    kp[54 + i, 2] = getattr(lm, "visibility", 1.0)
+                    kp[54 + i, 2] = 1.0
             seq.append(kp)
             idx += 1
     finally:

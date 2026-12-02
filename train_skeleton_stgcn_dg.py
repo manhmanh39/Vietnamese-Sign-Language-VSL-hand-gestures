@@ -8,6 +8,7 @@ Controlled Domain Generalization (DG) experiments for AnatomicalSTGCN_v2 on VieS
   - Performs per-signer, class-frequency, and confusion error analysis.
 """
 
+import argparse
 import json
 import time
 from pathlib import Path
@@ -26,6 +27,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
 from train_skeleton_stgcn_v2 import AnatomicalSTGCN, NUM_JOINTS
+from hand_keypoint_preprocessing import repair_hand_keypoints
 
 SKEL_MANIFEST = ROOT / "data" / "processed" / "skeleton_viesign10k" / "skeleton_viesign10k_manifest.csv"
 ISLR_MANIFEST = ROOT / "data" / "processed" / "islr_manifest.csv"
@@ -38,8 +40,11 @@ def augment_and_normalize(
     seq_len: int = 32,
     is_train: bool = False,
     aug_mode: str = "none",
+    repair_hand_visibility: bool = False,
 ) -> np.ndarray:
     kp = np.nan_to_num(kp.astype(np.float32), nan=0.0).copy()
+    if repair_hand_visibility:
+        kp = repair_hand_keypoints(kp)
     T = kp.shape[0]
     if T == 0:
         return np.zeros((seq_len, NUM_JOINTS, 7), dtype=np.float32)
@@ -111,7 +116,13 @@ class CachedSkeletonDGDataset(Dataset):
         return len(self.labels)
 
     def __getitem__(self, idx):
-        feat = augment_and_normalize(self.kps[idx], seq_len=32, is_train=self.is_train, aug_mode=self.aug_mode)
+        feat = augment_and_normalize(
+            self.kps[idx],
+            seq_len=32,
+            is_train=self.is_train,
+            aug_mode=self.aug_mode,
+            repair_hand_visibility=True,
+        )
         return torch.from_numpy(feat), self.labels[idx]
 
 
@@ -123,6 +134,7 @@ def run_single(
     epochs: int = 60,
     patience: int = 15,
     save_prefix: str = "",
+    evaluate_test: bool = True,
 ) -> Dict:
     torch.manual_seed(seed)
     np.random.seed(seed)
@@ -164,7 +176,17 @@ def run_single(
             best_va_acc = va_acc
             best_ep = ep
             no_imp = 0
-            torch.save({"epoch": ep, "seed": seed, "aug_mode": aug_mode, "model_state_dict": model.state_dict(), "val_acc": best_va_acc}, ckpt_path)
+            torch.save(
+                {
+                    "epoch": ep,
+                    "seed": seed,
+                    "aug_mode": aug_mode,
+                    "model_state_dict": model.state_dict(),
+                    "val_acc": best_va_acc,
+                    "hand_keypoints_repaired": True,
+                },
+                ckpt_path,
+            )
         else:
             no_imp += 1
             if no_imp >= patience:
@@ -174,41 +196,70 @@ def run_single(
     model.load_state_dict(torch.load(ckpt_path, map_location=device, weights_only=False)["model_state_dict"])
     model.eval()
 
-    t_inf = time.time()
-    logits_list, labels_list = [], []
-    with torch.no_grad():
-        for xb, yb in te_loader:
-            logits_list.append(model(xb.to(device)).cpu())
-            labels_list.append(yb)
-    inf_ms_per_sample = round(((time.time() - t_inf) * 1000.0) / len(splits_data["test"][1]), 3)
+    test_metrics = {
+        "test_top1": None,
+        "test_top3": None,
+        "test_top5": None,
+        "test_macro_f1": None,
+        "inf_ms_per_sample": None,
+    }
+    preds, labels = [], []
+    if evaluate_test:
+        t_inf = time.time()
+        logits_list, labels_list = [], []
+        with torch.no_grad():
+            for xb, yb in te_loader:
+                logits_list.append(model(xb.to(device)).cpu())
+                labels_list.append(yb)
+        inf_ms_per_sample = round(
+            ((time.time() - t_inf) * 1000.0) / len(splits_data["test"][1]), 3
+        )
 
-    logits = torch.cat(logits_list, dim=0)
-    labels = torch.cat(labels_list, dim=0).numpy()
-    probs = F.softmax(logits, dim=1).numpy()
-    preds = probs.argmax(axis=1)
-    top1 = float((preds == labels).mean())
-    top3 = float(np.mean([labels[i] in np.argsort(probs[i])[-3:] for i in range(len(labels))]))
-    top5 = float(np.mean([labels[i] in np.argsort(probs[i])[-5:] for i in range(len(labels))]))
-    p, r, f1, _ = precision_recall_fscore_support(labels, preds, average="macro", zero_division=0)
+        logits = torch.cat(logits_list, dim=0)
+        labels = torch.cat(labels_list, dim=0).numpy()
+        probs = F.softmax(logits, dim=1).numpy()
+        preds = probs.argmax(axis=1)
+        top1 = float((preds == labels).mean())
+        top3 = float(np.mean([labels[i] in np.argsort(probs[i])[-3:] for i in range(len(labels))]))
+        top5 = float(np.mean([labels[i] in np.argsort(probs[i])[-5:] for i in range(len(labels))]))
+        _, _, f1, _ = precision_recall_fscore_support(
+            labels, preds, average="macro", zero_division=0
+        )
+        test_metrics = {
+            "test_top1": round(top1, 6),
+            "test_top3": round(top3, 6),
+            "test_top5": round(top5, 6),
+            "test_macro_f1": round(float(f1), 6),
+            "inf_ms_per_sample": inf_ms_per_sample,
+        }
 
     return {
         "aug_mode": aug_mode,
         "seed": seed,
         "best_epoch": best_ep,
         "val_top1": round(best_va_acc, 6),
-        "test_top1": round(top1, 6),
-        "test_top3": round(top3, 6),
-        "test_top5": round(top5, 6),
-        "test_macro_f1": round(float(f1), 6),
+        **test_metrics,
         "train_time_sec": train_sec,
-        "inf_ms_per_sample": inf_ms_per_sample,
         "checkpoint": str(ckpt_path),
-        "preds": preds.tolist(),
-        "labels": labels.tolist(),
+        "preds": preds.tolist() if evaluate_test else [],
+        "labels": labels.tolist() if evaluate_test else [],
     }
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--single-run", action="store_true")
+    parser.add_argument(
+        "--aug-mode",
+        choices=("none", "temporal", "spatial", "joint_mask", "combined"),
+        default="spatial",
+    )
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--epochs", type=int, default=50)
+    parser.add_argument("--patience", type=int, default=10)
+    parser.add_argument("--save-prefix", default="handfix_spatial")
+    args = parser.parse_args()
+
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     skel_df = pd.read_csv(SKEL_MANIFEST)
     islr_df = pd.read_csv(ISLR_MANIFEST)[["sample_id", "signer_id"]]
@@ -224,6 +275,25 @@ def main():
         labels = sub["class_id"].astype(int).tolist()
         splits_data[sp] = (kps, labels)
         split_meta[sp] = sub
+
+    if args.single_run:
+        result = run_single(
+            aug_mode=args.aug_mode,
+            seed=args.seed,
+            splits_data=splits_data,
+            device=device,
+            epochs=args.epochs,
+            patience=args.patience,
+            save_prefix=args.save_prefix,
+            evaluate_test=False,
+        )
+        summary = {
+            key: value
+            for key, value in result.items()
+            if key not in ("preds", "labels")
+        }
+        print(json.dumps(summary, indent=2))
+        return
     print(f"[DG] Preloaded in {time.time() - t0:.1f}s")
 
     ablation_modes = ["none", "temporal", "spatial", "joint_mask", "combined"]

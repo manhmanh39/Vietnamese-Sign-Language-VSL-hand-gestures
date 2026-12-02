@@ -5,7 +5,7 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from benchmark_webcam_models import sample_raw_rgb_frames
+from benchmark_webcam_models import accuracy_metrics, sample_raw_rgb_frames
 
 
 class _FakeCapture:
@@ -54,6 +54,26 @@ class WebcamModelSamplingTests(unittest.TestCase):
 
         self.assertEqual(actual.shape, (16, 12, 20, 3))
         np.testing.assert_array_equal(actual, expected)
+
+    def test_no_match_is_counted_as_an_incorrect_abstention(self):
+        probabilities = np.array(
+            [
+                [0.1, 0.8, 0.1],
+                [0.0, 0.0, 0.0],
+            ],
+            dtype=np.float64,
+        )
+        labels = np.array([1, 2], dtype=np.int64)
+
+        metrics = accuracy_metrics(
+            probabilities,
+            labels,
+            valid_predictions=np.array([True, False]),
+        )
+
+        self.assertEqual(metrics["top1"], 0.5)
+        self.assertEqual(metrics["top5"], 0.5)
+        self.assertAlmostEqual(metrics["macro_f1"], 1 / 3)
 
 
 if __name__ == "__main__":

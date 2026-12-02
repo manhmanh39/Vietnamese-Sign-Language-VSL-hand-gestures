@@ -47,7 +47,13 @@ RGB_CKPT_PATH = ROOT / "checkpoints_combined_resnet50" / "sign_model_best.pt"
 # The Spatial-DG checkpoint is the strongest verified signer-independent
 # recognizer in this repository.  Keep the v2 path only as a compatibility
 # fallback for installations that have not yet copied the selected checkpoint.
-STGCN_SPATIAL_CKPT_PATH = ROOT / "checkpoints_skeleton" / "stgcn_dg_best_spatial_seed42_best.pt"
+STGCN_HAND_FIXED_CKPT_PATH = ROOT / "checkpoints_skeleton" / "stgcn_dg_handfix_spatial_seed42_best.pt"
+STGCN_SPATIAL_LEGACY_CKPT_PATH = ROOT / "checkpoints_skeleton" / "stgcn_dg_best_spatial_seed42_best.pt"
+STGCN_SPATIAL_CKPT_PATH = (
+    STGCN_HAND_FIXED_CKPT_PATH
+    if STGCN_HAND_FIXED_CKPT_PATH.exists()
+    else STGCN_SPATIAL_LEGACY_CKPT_PATH
+)
 STGCN_V2_CKPT_PATH = ROOT / "checkpoints_skeleton" / "skeleton_stgcn_v2_best.pt"
 STGCN_ENSEMBLE_CKPT_PATHS = [
     ROOT / "checkpoints_phase5a2" / f"phase5a2_C2_bal_softmax_ls005_seed{seed}_best.pt"
@@ -57,10 +63,19 @@ TCN_ENSEMBLE_CKPT_PATHS = [
     ROOT / "checkpoints_temporal_transformer" / "tcn" / f"pose_temporal_tcn_seed{seed}_best.pt"
     for seed in (42, 123, 2024)
 ]
-UNIFORM_POSE_TCN_CKPT_PATHS = [
+UNIFORM_POSE_TCN_HAND_FIXED_CKPT_PATHS = [
+    ROOT / "research_checkpoints" / "pose_temporal_uniform_v4_handfix" / f"pose_temporal_uniform_v4_seed{seed}_best.pt"
+    for seed in (42, 123)
+]
+UNIFORM_POSE_TCN_LEGACY_CKPT_PATHS = [
     ROOT / "research_checkpoints" / "pose_temporal_uniform_v4" / f"pose_temporal_uniform_v4_seed{seed}_best.pt"
     for seed in (42, 123)
 ]
+UNIFORM_POSE_TCN_CKPT_PATHS = (
+    UNIFORM_POSE_TCN_HAND_FIXED_CKPT_PATHS
+    if all(path.exists() for path in UNIFORM_POSE_TCN_HAND_FIXED_CKPT_PATHS)
+    else UNIFORM_POSE_TCN_LEGACY_CKPT_PATHS
+)
 FUSION_CKPT_PATH = ROOT / "checkpoints_fusion" / "fusion_viesign10k_best.pt"
 ISLR_MANIFEST_PATH = ROOT / "data" / "processed" / "islr_manifest.csv"
 SKEL_MANIFEST_PATH = ROOT / "data" / "processed" / "skeleton_viesign10k" / "skeleton_viesign10k_manifest.csv"
@@ -71,17 +86,30 @@ STATIC_OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 CONFIDENCE_THRESHOLD = 0.30
 MIN_WEBCAM_FRAMES = 3
+WEBCAM_POSE_FRAME_STRIDE = 4
 RGB_ENSEMBLE_WEIGHT = 0.60
 RGB_TCN_WEIGHT = 0.75
 UNIFORM_RGB_WEIGHT = 0.60
 UNIFORM_POSE_WEIGHT = 0.40
-TUNED_RGB_WEIGHT = 0.60
-TUNED_STGCN_WEIGHT = 0.20
-TUNED_POSE_TCN_WEIGHT = 0.20
+TUNED_RGB_WEIGHT = 0.50
+TUNED_STGCN_WEIGHT = 0.10
+TUNED_POSE_TCN_WEIGHT = 0.40
+TEXT_GLOSS_ALIASES = {"yêu": "thương yêu"}
 MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32).reshape(1, 1, 3)
 STD = np.array([0.229, 0.224, 0.225], dtype=np.float32).reshape(1, 1, 3)
 
-# Skeleton connections for 2D AI Avatar rendering (MediaPipe 75 landmarks)
+
+def sample_webcam_pose_frames(
+    frames_rgb: np.ndarray,
+    stride: int = WEBCAM_POSE_FRAME_STRIDE,
+) -> np.ndarray:
+    if stride < 1:
+        raise ValueError("Pose frame stride must be positive.")
+    sampled = frames_rgb[::stride]
+    return sampled if len(sampled) >= MIN_WEBCAM_FRAMES else frames_rgb
+
+
+# Skeleton connections for the stylized 2D keypoint avatar (MediaPipe 75 landmarks)
 POSE_EDGES = [
     (11, 12), (11, 13), (13, 15), (12, 14), (14, 16),
     (11, 23), (12, 24), (23, 24), (0, 11), (0, 12),
@@ -162,32 +190,65 @@ class VSLBackendService:
         self.stgcn_v2_model: Optional[AnatomicalSTGCN] = None
         self.stgcn_ensemble_models: List[AnatomicalSTGCN] = []
         self.stgcn_checkpoint: Optional[Path] = None
+        self.stgcn_hand_visibility_repaired = False
         self.skeleton_checkpoint = STGCN_SPATIAL_CKPT_PATH if STGCN_SPATIAL_CKPT_PATH.exists() else STGCN_V2_CKPT_PATH
-        if all(path.exists() for path in STGCN_ENSEMBLE_CKPT_PATHS):
+        if STGCN_HAND_FIXED_CKPT_PATH.exists():
+            s_ckpt = torch.load(
+                STGCN_HAND_FIXED_CKPT_PATH, map_location="cpu", weights_only=False
+            )
+            self.stgcn_v2_model = AnatomicalSTGCN(
+                num_classes=self.num_classes, in_channels=7
+            )
+            self.stgcn_v2_model.load_state_dict(
+                {k: v.float() for k, v in s_ckpt["model_state_dict"].items()}
+            )
+            self.stgcn_v2_model.to(self.device).eval()
+            self.skeleton_checkpoint = STGCN_HAND_FIXED_CKPT_PATH
+            self.stgcn_checkpoint = STGCN_HAND_FIXED_CKPT_PATH
+            self.stgcn_hand_visibility_repaired = bool(
+                s_ckpt.get("hand_keypoints_repaired", False)
+            )
+        elif all(path.exists() for path in STGCN_ENSEMBLE_CKPT_PATHS):
+            stgcn_checkpoint_flags = []
             for path in STGCN_ENSEMBLE_CKPT_PATHS:
                 s_ckpt = torch.load(path, map_location="cpu", weights_only=False)
                 model = AnatomicalSTGCN(num_classes=self.num_classes, in_channels=7)
                 model.load_state_dict({k: v.float() for k, v in s_ckpt["model_state_dict"].items()})
                 self.stgcn_ensemble_models.append(model.to(self.device).eval())
+                stgcn_checkpoint_flags.append(
+                    bool(s_ckpt.get("hand_keypoints_repaired", False))
+                )
             self.stgcn_v2_model = self.stgcn_ensemble_models[0]
             self.skeleton_checkpoint = STGCN_ENSEMBLE_CKPT_PATHS[0]
             self.stgcn_checkpoint = STGCN_ENSEMBLE_CKPT_PATHS[0]
+            self.stgcn_hand_visibility_repaired = all(stgcn_checkpoint_flags)
         elif self.skeleton_checkpoint.exists():
             s_ckpt = torch.load(self.skeleton_checkpoint, map_location="cpu", weights_only=False)
             self.stgcn_v2_model = AnatomicalSTGCN(num_classes=self.num_classes, in_channels=7)
             self.stgcn_v2_model.load_state_dict({k: v.float() for k, v in s_ckpt["model_state_dict"].items()})
             self.stgcn_v2_model.to(self.device).eval()
             self.stgcn_checkpoint = self.skeleton_checkpoint
+            self.stgcn_hand_visibility_repaired = bool(
+                s_ckpt.get("hand_keypoints_repaired", False)
+            )
 
         self.uniform_pose_tcn_models: List[PoseTemporalTCN] = []
         self.temporal_tcn_models: List[PoseTemporalTCN] = []
+        self.uniform_pose_hand_visibility_repaired = False
         if all(path.exists() for path in UNIFORM_POSE_TCN_CKPT_PATHS):
+            uniform_pose_checkpoint_flags = []
             for path in UNIFORM_POSE_TCN_CKPT_PATHS:
                 tcn_ckpt = torch.load(path, map_location="cpu", weights_only=False)
                 model = PoseTemporalTCN(num_classes=self.num_classes)
                 model.load_state_dict(tcn_ckpt["model_state_dict"])
                 self.uniform_pose_tcn_models.append(model.to(self.device).eval())
+                uniform_pose_checkpoint_flags.append(
+                    bool(tcn_ckpt.get("hand_keypoints_repaired", False))
+                )
             self.skeleton_checkpoint = UNIFORM_POSE_TCN_CKPT_PATHS[0]
+            self.uniform_pose_hand_visibility_repaired = all(
+                uniform_pose_checkpoint_flags
+            )
         elif all(path.exists() for path in TCN_ENSEMBLE_CKPT_PATHS):
             for path in TCN_ENSEMBLE_CKPT_PATHS:
                 tcn_ckpt = torch.load(path, map_location="cpu", weights_only=False)
@@ -318,6 +379,23 @@ class VSLBackendService:
         )
 
     @staticmethod
+    def _detected_hand_sides(keypoints: np.ndarray) -> Dict[str, bool]:
+        keypoints = np.asarray(keypoints)
+        if keypoints.ndim != 3 or keypoints.shape[1:] != (75, 3):
+            return {"left": False, "right": False}
+        detected = {}
+        for side, offset in (("left", 33), ("right", 54)):
+            hand = keypoints[:, offset:offset + 21]
+            detected[side] = bool(
+                np.any(hand[:, :, 2] > 0.1)
+                or np.any(
+                    np.isfinite(hand[:, :, :2])
+                    & (np.abs(hand[:, :, :2]) > 1e-6)
+                )
+            )
+        return detected
+
+    @staticmethod
     def _no_match_result(model_used: str, started_at: float) -> Dict:
         return {
             "status": "no_match",
@@ -381,7 +459,11 @@ class VSLBackendService:
                 )
                 if reject_no_hands and not self._has_detected_hands(raw_kp):
                     return self._no_match_result("uniform_pose_tcn", t0)
-                enriched = uniform_normalize(raw_kp, seq_len=self.pose_seq_len)
+                enriched = uniform_normalize(
+                    raw_kp,
+                    seq_len=self.pose_seq_len,
+                    repair_hand_visibility=self.uniform_pose_hand_visibility_repaired,
+                )
                 skel_in = torch.from_numpy(enriched).unsqueeze(0).to(self.device)
                 preprocessing_done = time.perf_counter()
                 logits = torch.stack(
@@ -406,11 +488,19 @@ class VSLBackendService:
                     return self._no_match_result("validation_tuned_fusion", t0)
                 stgcn_in = torch.from_numpy(
                     augment_and_normalize(
-                        raw_kp, seq_len=self.pose_seq_len, is_train=False, aug_mode="none"
+                        raw_kp,
+                        seq_len=self.pose_seq_len,
+                        is_train=False,
+                        aug_mode="none",
+                        repair_hand_visibility=self.stgcn_hand_visibility_repaired,
                     )
                 ).unsqueeze(0).to(self.device)
                 pose_tcn_in = torch.from_numpy(
-                    uniform_normalize(raw_kp, seq_len=self.pose_seq_len)
+                    uniform_normalize(
+                        raw_kp,
+                        seq_len=self.pose_seq_len,
+                        repair_hand_visibility=self.uniform_pose_hand_visibility_repaired,
+                    )
                 ).unsqueeze(0).to(self.device)
                 preprocessing_done = time.perf_counter()
                 p_rgb = F.softmax(self.rgb_model(rgb_tensor), dim=1)
@@ -461,7 +551,11 @@ class VSLBackendService:
                 if reject_no_hands and not self._has_detected_hands(raw_kp):
                     return self._no_match_result("pose_recognizer", t0)
                 if self.uniform_pose_tcn_models:
-                    enriched = uniform_normalize(raw_kp, seq_len=self.pose_seq_len)
+                    enriched = uniform_normalize(
+                        raw_kp,
+                        seq_len=self.pose_seq_len,
+                        repair_hand_visibility=self.uniform_pose_hand_visibility_repaired,
+                    )
                     skel_in = torch.from_numpy(enriched).unsqueeze(0).to(self.device)
                     preprocessing_done = time.perf_counter()
                     logits = torch.stack(
@@ -477,7 +571,11 @@ class VSLBackendService:
                 else:
                     if self.temporal_tcn_models or self.stgcn_ensemble_models or self.skeleton_checkpoint == STGCN_SPATIAL_CKPT_PATH:
                         enriched = augment_and_normalize(
-                            raw_kp, seq_len=self.pose_seq_len, is_train=False, aug_mode="none"
+                            raw_kp,
+                            seq_len=self.pose_seq_len,
+                            is_train=False,
+                            aug_mode="none",
+                            repair_hand_visibility=self.stgcn_hand_visibility_repaired,
                         )
                     else:
                         enriched = normalize_and_enrich_skeleton(
@@ -651,11 +749,14 @@ class VSLBackendService:
             "model_used": "spatial_dg",
         }
 
-    def match_text_to_glosses(self, text: str) -> Tuple[List[str], List[str]]:
-        """Greedy longest-phrase matching against the 420-class dataset glosses."""
+    def match_text_to_glosses(
+        self, text: str
+    ) -> Tuple[List[str], List[str], List[Dict[str, str]]]:
+        """Match phrases exactly, then apply explicit single-word gloss aliases."""
         clean = re.sub(r"[^\w\s]", " ", text.lower())
         words = [w for w in clean.split() if w]
         matched, unmatched = [], []
+        aliases_applied = []
         i = 0
         max_ngram = 4
         while i < len(words):
@@ -666,46 +767,114 @@ class VSLBackendService:
                     found = cand
                     i += n
                     break
+                alias = TEXT_GLOSS_ALIASES.get(cand) if n == 1 else None
+                if alias and alias in self.gloss_media:
+                    found = alias
+                    aliases_applied.append({"input": cand, "gloss": alias})
+                    i += n
+                    break
             if found:
                 matched.append(found)
             else:
                 unmatched.append(words[i])
                 i += 1
-        return matched, unmatched
+        return matched, unmatched, aliases_applied
 
-    def render_text_to_video(self, text: str, mode: str = "video") -> Dict:
-        matched, unmatched = self.match_text_to_glosses(text)
+    def render_text_to_video(self, text: str, mode: str = "avatar") -> Dict:
+        if mode not in ("video", "avatar"):
+            raise ValueError(f"Unsupported Text-to-Sign mode: {mode}")
+        matched, unmatched, aliases_applied = self.match_text_to_glosses(text)
         if not matched:
             return {
                 "status": "no_match",
                 "matched_glosses": [],
+                "rendered_glosses": [],
+                "missing_avatar_glosses": [],
                 "unmatched_tokens": unmatched,
+                "aliases_applied": aliases_applied,
                 "video_url": None,
                 "mode": mode,
                 "limitation_note": (
                     "Không có từ/cụm từ nào trong câu khớp với 420 gloss hiện có trong VieSign-10K. "
-                    "Hệ thống chỉ ghép được video/avatar cho các gloss có dữ liệu thật."
+                    "Avatar dùng keypoint ký hiệu đã ghi hình, không tự sinh ký hiệu mới."
                 ),
             }
+
+        rendered_glosses = matched
+        missing_avatar_glosses = []
+        if mode == "avatar":
+            rendered_glosses = [
+                gloss
+                for gloss in matched
+                if self.gloss_media[gloss].get("skeleton_path")
+                and Path(self.gloss_media[gloss]["skeleton_path"]).is_file()
+            ]
+            missing_avatar_glosses = [
+                gloss for gloss in matched if gloss not in rendered_glosses
+            ]
+            if not rendered_glosses:
+                return {
+                    "status": "no_match",
+                    "matched_glosses": matched,
+                    "rendered_glosses": [],
+                    "missing_avatar_glosses": missing_avatar_glosses,
+                    "unmatched_tokens": unmatched,
+                    "aliases_applied": aliases_applied,
+                    "video_url": None,
+                    "mode": mode,
+                    "limitation_note": (
+                        "Có gloss khớp, nhưng chưa có pose/keypoint cục bộ để tạo avatar."
+                    ),
+                }
 
         out_name = f"t2v_{mode}_{uuid.uuid4().hex[:10]}.mp4"
         out_path = STATIC_OUT_DIR / out_name
 
         if mode == "avatar":
-            self._render_skeleton_avatar_mp4(matched, out_path)
+            self._render_skeleton_avatar_mp4(rendered_glosses, out_path)
         else:
-            self._concat_real_clips_mp4(matched, out_path)
+            self._concat_real_clips_mp4(rendered_glosses, out_path)
 
-        note = None
+        notes = []
         if unmatched:
-            note = (
-                f"Đã hiển thị {len(matched)} gloss có dữ liệu ({', '.join(matched)}). "
-                f"Các từ ngoài từ điển 420 gloss chưa thể render: {', '.join(unmatched)}."
+            notes.append(
+                f"Chưa có gloss cho từ: {', '.join(unmatched)}."
+            )
+        if aliases_applied:
+            notes.append(
+                "Ánh xạ gần đúng: "
+                + ", ".join(
+                    f"“{item['input']}” → “{item['gloss']}”"
+                    for item in aliases_applied
+                )
+                + "."
+            )
+        if missing_avatar_glosses:
+            notes.append(
+                f"Thiếu pose để vẽ avatar cho: {', '.join(missing_avatar_glosses)}."
+            )
+        if mode == "avatar":
+            notes.append(
+                "Đây là avatar 2D chuyển động từ keypoint có sẵn, không phải mô hình sinh ngôn ngữ ký hiệu."
+            )
+        note = " ".join(notes) if notes else None
+        if unmatched and not missing_avatar_glosses:
+            note += (
+                f" Đã render {len(rendered_glosses)} gloss "
+                f"({', '.join(rendered_glosses)})."
+            )
+        elif missing_avatar_glosses and rendered_glosses:
+            note += (
+                f" Đã render {len(rendered_glosses)} gloss "
+                f"({', '.join(rendered_glosses)})."
             )
         return {
-            "status": "ok" if not unmatched else "partial",
+            "status": "partial" if unmatched or missing_avatar_glosses else "ok",
             "matched_glosses": matched,
+            "rendered_glosses": rendered_glosses,
+            "missing_avatar_glosses": missing_avatar_glosses,
             "unmatched_tokens": unmatched,
+            "aliases_applied": aliases_applied,
             "video_url": f"/static/{out_name}",
             "mode": mode,
             "limitation_note": note,
@@ -739,43 +908,134 @@ class VSLBackendService:
                 s.unlink(missing_ok=True)
 
     def _render_skeleton_avatar_mp4(self, glosses: List[str], out_path: Path) -> None:
-        raw_avi = Path(tempfile.gettempdir()) / f"avatar_{uuid.uuid4().hex[:8]}.mp4"
-        w, h = 480, 480
+        raw_video = Path(tempfile.gettempdir()) / f"avatar_{uuid.uuid4().hex[:8]}.mp4"
+        w, h = 640, 480
         fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-        writer = cv2.VideoWriter(str(raw_avi), fourcc, 12.0, (w, h))
+        writer = cv2.VideoWriter(str(raw_video), fourcc, 15.0, (w, h))
+        if not writer.isOpened():
+            raise RuntimeError("Could not initialize the avatar video writer.")
+        frames_written = 0
         try:
-            for g in glosses:
+            for gloss_index, g in enumerate(glosses, start=1):
                 s_path = self.gloss_media[g].get("skeleton_path", "")
-                if not s_path or not Path(s_path).exists():
-                    continue
-                kp_seq = np.load(s_path)["keypoints"]  # (T, 75, 3)
+                if not s_path or not Path(s_path).is_file():
+                    raise FileNotFoundError(f"Pose/keypoint file is unavailable for gloss '{g}'.")
+                with np.load(s_path) as skeleton:
+                    kp_seq = np.asarray(skeleton["keypoints"], dtype=np.float32)
+                if kp_seq.ndim != 3 or kp_seq.shape[1:] != (75, 3) or len(kp_seq) == 0:
+                    raise ValueError(f"Invalid keypoint sequence for gloss '{g}'.")
+
+                finite_xy = np.isfinite(kp_seq[:, :, :2]).all(axis=2)
+                body_valid = finite_xy[:, :33] & (kp_seq[:, :33, 2] > 0.1)
+                hand_valid = finite_xy[:, 33:] & np.any(
+                    np.abs(kp_seq[:, 33:, :2]) > 1e-6, axis=2
+                )
+                valid_xy = np.concatenate([body_valid, hand_valid], axis=1)
+                if not np.any(valid_xy):
+                    raise ValueError(f"No visible keypoints are available for gloss '{g}'.")
+                coords = kp_seq[:, :, :2][valid_xy].copy()
+                coords[:, 0] *= w
+                coords[:, 1] *= h
+                low = coords.min(axis=0)
+                high = coords.max(axis=0)
+                span = np.maximum(high - low, 1.0)
+                scale = min((w - 100) / span[0], (h - 110) / span[1])
+                offset = np.array(
+                    [(w - span[0] * scale) / 2, (h - span[1] * scale) / 2 + 24],
+                    dtype=np.float32,
+                ) - low * scale
+
                 for frame_kp in kp_seq:
                     canvas = np.full((h, w, 3), (18, 24, 38), dtype=np.uint8)
-                    # Draw pose
+                    for y in range(70, h, 48):
+                        cv2.line(canvas, (24, y), (w - 24, y), (28, 38, 52), 1)
+
+                    mapped = np.rint(
+                        np.nan_to_num(frame_kp[:, :2], nan=0.0)
+                        * np.array([w, h], dtype=np.float32)
+                        * scale
+                        + offset
+                    ).astype(np.int32)
+                    confidence = np.nan_to_num(frame_kp[:, 2], nan=0.0)
+
+                    if all(confidence[i] > 0.1 for i in (11, 12, 23, 24)):
+                        torso = mapped[[11, 12, 24, 23]].reshape((-1, 1, 2))
+                        overlay = canvas.copy()
+                        cv2.fillConvexPoly(overlay, torso, (76, 82, 130), cv2.LINE_AA)
+                        cv2.addWeighted(overlay, 0.72, canvas, 0.28, 0.0, canvas)
+
                     for a, b in POSE_EDGES:
-                        if frame_kp[a, 2] > 0.1 and frame_kp[b, 2] > 0.1:
-                            p1 = (int(frame_kp[a, 0] * w), int(frame_kp[a, 1] * h))
-                            p2 = (int(frame_kp[b, 0] * w), int(frame_kp[b, 1] * h))
-                            cv2.line(canvas, p1, p2, (100, 180, 255), 3)
-                    # Draw left hand (33..53) & right hand (54..74)
+                        if confidence[a] > 0.1 and confidence[b] > 0.1:
+                            p1 = tuple(mapped[a])
+                            p2 = tuple(mapped[b])
+                            cv2.line(canvas, p1, p2, (38, 46, 70), 10, cv2.LINE_AA)
+                            cv2.line(canvas, p1, p2, (100, 190, 255), 6, cv2.LINE_AA)
+
+                    if confidence[0] > 0.1 and confidence[11] > 0.1 and confidence[12] > 0.1:
+                        nose = mapped[0]
+                        shoulder_width = float(np.linalg.norm(mapped[11] - mapped[12]))
+                        radius = max(15, min(32, int(shoulder_width * 0.27)))
+                        center = (int(nose[0]), int(nose[1] - radius * 0.35))
+                        cv2.circle(canvas, center, radius + 3, (20, 27, 38), -1, cv2.LINE_AA)
+                        cv2.circle(canvas, center, radius, (196, 174, 148), -1, cv2.LINE_AA)
+                        cv2.circle(
+                            canvas,
+                            (center[0] - radius // 3, center[1] - radius // 5),
+                            max(2, radius // 12),
+                            (30, 38, 48),
+                            -1,
+                            cv2.LINE_AA,
+                        )
+                        cv2.circle(
+                            canvas,
+                            (center[0] + radius // 3, center[1] - radius // 5),
+                            max(2, radius // 12),
+                            (30, 38, 48),
+                            -1,
+                            cv2.LINE_AA,
+                        )
+
+                    for wrist, hand in ((15, 33), (16, 54)):
+                        if confidence[wrist] > 0.1 and np.any(np.abs(frame_kp[hand, :2]) > 1e-6):
+                            cv2.line(
+                                canvas, tuple(mapped[wrist]), tuple(mapped[hand]),
+                                (100, 190, 255), 5, cv2.LINE_AA,
+                            )
+
                     for offset, color in [(33, (80, 230, 160)), (54, (255, 160, 80))]:
                         for a, b in HAND_EDGES:
                             pa, pb = frame_kp[offset + a], frame_kp[offset + b]
-                            if (pa[0] > 0 or pa[1] > 0) and (pb[0] > 0 or pb[1] > 0):
-                                p1 = (int(pa[0] * w), int(pa[1] * h))
-                                p2 = (int(pb[0] * w), int(pb[1] * h))
-                                cv2.line(canvas, p1, p2, color, 2)
-                                cv2.circle(canvas, p1, 3, (255, 255, 255), -1)
-                    cv2.putText(canvas, f"GLOSS: {g.upper()}", (16, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (240, 240, 240), 2)
+                            if (
+                                np.isfinite(pa[:2]).all()
+                                and np.isfinite(pb[:2]).all()
+                                and np.any(np.abs(pa[:2]) > 1e-6)
+                                and np.any(np.abs(pb[:2]) > 1e-6)
+                            ):
+                                p1, p2 = tuple(mapped[offset + a]), tuple(mapped[offset + b])
+                                cv2.line(canvas, p1, p2, color, 3, cv2.LINE_AA)
+                                cv2.circle(canvas, p1, 4, (244, 246, 255), -1, cv2.LINE_AA)
+                    cv2.putText(
+                        canvas, f"AVATAR 2D  |  {gloss_index}/{len(glosses)}  |  {g.upper()}",
+                        (22, 38), cv2.FONT_HERSHEY_SIMPLEX, 0.67, (240, 240, 240), 2, cv2.LINE_AA,
+                    )
                     writer.write(canvas)
+                    frames_written += 1
         finally:
             writer.release()
 
-        subprocess.run(
-            ["ffmpeg", "-y", "-i", str(raw_avi), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(out_path)],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-        raw_avi.unlink(missing_ok=True)
+        if frames_written == 0:
+            raw_video.unlink(missing_ok=True)
+            raise ValueError("No avatar frames were rendered.")
+        try:
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-i", str(raw_video), "-c:v", "libx264",
+                    "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(out_path),
+                ],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        finally:
+            raw_video.unlink(missing_ok=True)
 
 
 def create_app(service: Optional[VSLBackendService] = None) -> Flask:
@@ -955,9 +1215,9 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
             return ("", 204)
         data = request.get_json(silent=True) or {}
         text = str(data.get("text", "")).strip()
-        mode = str(data.get("mode", "video")).strip().lower()
+        mode = str(data.get("mode", "avatar")).strip().lower()
         if mode not in ("video", "avatar"):
-            mode = "video"
+            mode = "avatar"
         if not text:
             return jsonify({"status": "error", "message": "Vui lòng nhập văn bản tiếng Việt."}), 400
         try:
@@ -987,7 +1247,7 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
             pose_frames_rgb = (
                 decode_webcam_frames(raw_pose_frames, max_frames=256)
                 if raw_pose_frames is not None
-                else frames_rgb
+                else sample_webcam_pose_frames(frames_rgb)
             )
             if len(pose_frames_rgb) < MIN_WEBCAM_FRAMES:
                 return jsonify({
@@ -1116,9 +1376,21 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
             ):
                 if stream_pose_cache is None:
                     raise ValueError("Streaming pose extraction is unavailable.")
+                pose_frame_stride = data.get(
+                    "pose_frame_stride", WEBCAM_POSE_FRAME_STRIDE
+                )
+                if (
+                    not isinstance(pose_frame_stride, int)
+                    or isinstance(pose_frame_stride, bool)
+                    or not 1 <= pose_frame_stride <= 64
+                ):
+                    raise ValueError(
+                        "pose_frame_stride must be an integer from 1 to 64."
+                    )
                 pose_started = time.perf_counter()
                 pose_keypoints, pose_frames_processed = stream_pose_cache.update(
-                    session_id, frames_rgb
+                    session_id,
+                    sample_webcam_pose_frames(frames_rgb, pose_frame_stride),
                 )
                 pose_extraction_ms = (time.perf_counter() - pose_started) * 1000.0
             route_started = time.perf_counter()
@@ -1149,6 +1421,10 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
             else:
                 prediction["pose_extraction_latency_ms"] = 0.0
             prediction["pose_frames_processed"] = pose_frames_processed
+            if pose_keypoints is not None:
+                prediction["detected_hands"] = svc._detected_hand_sides(
+                    pose_keypoints
+                )
             smoothing = stream_smoother.update(session_id, prediction)
             prediction["raw_gloss"] = prediction["gloss"]
             prediction.update(smoothing)

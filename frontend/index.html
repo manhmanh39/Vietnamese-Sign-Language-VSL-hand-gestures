@@ -78,14 +78,15 @@
     <section id="panelT2V" class="grid" hidden>
       <div class="card">
         <h2>Nhập văn bản tiếng Việt</h2>
-        <label for="t2vText">Câu hoặc từ khóa ký hiệu</label>
-        <input id="t2vText" type="text" placeholder="Ví dụ: buổi sáng bánh mì tự tin">
+        <label for="t2vText">Từ hoặc cụm gloss có trong bộ dữ liệu</label>
+        <input id="t2vText" type="text" placeholder="Ví dụ: tự tin, thương yêu, buổi sáng bánh mì">
 
         <label for="t2vMode">Chế độ hiển thị</label>
         <select id="t2vMode">
-          <option value="video">Ghép video ký hiệu từ dataset</option>
-          <option value="avatar">Skeleton preview từ keypoint</option>
+          <option value="avatar" selected>Avatar 2D chuyển động từ keypoint</option>
+          <option value="video">Video mẫu người ký hiệu từ dataset</option>
         </select>
+        <p class="muted">Avatar dùng chuyển động ký hiệu đã có trong VieSign-10K; đây chưa phải AI sinh động tác mới từ câu tự do.</p>
 
         <div class="row chips" id="t2vChips">
           <span class="muted">Gợi ý nhanh:</span>
@@ -95,12 +96,12 @@
           <button type="button" class="chip" data-text="ôm">ôm</button>
         </div>
 
-        <button class="primary" id="t2vBtn">Tạo video ký hiệu</button>
+        <button class="primary" id="t2vBtn">Tạo avatar/ký hiệu</button>
         <p id="t2vStatus" class="muted" style="margin-top:10px;"></p>
       </div>
 
       <div class="card result">
-        <h2>Video / Avatar đầu ra</h2>
+        <h2>Avatar / video ký hiệu đầu ra</h2>
         <div id="t2vResult">
           <p class="muted">Nhập văn bản và bấm "Tạo video ký hiệu". Các từ ngoài 420 gloss của dataset sẽ được báo rõ.</p>
         </div>
@@ -123,6 +124,7 @@
           <button id="camStreamBtn" disabled>Bắt đầu nhận diện Real-time</button>
           <button id="camStopBtn" hidden>Dừng</button>
         </div>
+        <label class="inline-option"><input id="camMirror" type="checkbox"> Lật gương hình gửi vào model</label>
         <label for="camModel">Mô hình real-time</label>
         <select id="camModel">
           <option value="tuned_fusion" selected>Ensemble tuned trên validation</option>
@@ -131,7 +133,7 @@
           <option value="spatial_dg">RGB + 2-seed uniform Pose TCN</option>
           <option value="fusion">Legacy cross-modal fusion</option>
         </select>
-        <p id="camStatus" class="muted" style="margin-top:10px;">Mở webcam hoặc chọn video replay MP4/WebM để thử streaming inference.</p>
+        <p id="camStatus" class="muted" style="margin-top:10px;">Mở camera hoặc chọn video replay MP4/WebM. Webcam dùng cửa sổ trượt; để tránh phần nghỉ đầu/cuối, ghi từng ký hiệu riêng ở ô bên cạnh.</p>
       </div>
 
       <div class="card result">
@@ -139,6 +141,21 @@
         <div id="camOutput" aria-live="polite">
           <p class="muted">Chưa bắt đầu nhận diện.</p>
         </div>
+        <hr>
+        <h3>Ghép câu bằng ký hiệu rời</h3>
+        <p class="muted">Mỗi lần ghi một ký hiệu riêng, sau đó chọn một trong 5 dự đoán. Cách này dễ kiểm soát hơn cửa sổ trượt nhưng chưa phải nhận diện ngôn ngữ ký hiệu liên tục.</p>
+        <div class="row">
+          <button id="camSegmentStart" disabled>Ghi một ký hiệu</button>
+          <button id="camSegmentFinish" disabled>Chấm điểm đoạn</button>
+        </div>
+        <p id="camSegmentStatus" class="muted" aria-live="polite">Mở camera hoặc replay để bắt đầu.</p>
+        <div id="camSegmentChoices" class="row" aria-live="polite"></div>
+        <p id="camSentence" class="answer" aria-live="polite">Chưa có gloss</p>
+        <div class="row">
+          <button id="camSentenceUndo" disabled>Hoàn tác</button>
+          <button id="camSentenceClear" disabled>Xóa câu</button>
+        </div>
+        <p class="muted">Chuỗi này là các gloss đã chọn, chưa phải câu tiếng Việt được dịch/ngữ pháp hóa.</p>
       </div>
     </section>
 

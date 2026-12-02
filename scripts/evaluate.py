@@ -147,9 +147,33 @@ def main():
                 x = torch.stack([rgb_tensor(local_path(r.video_path)) for r in b.itertuples()]).to(device)
             if args.modality == "rgb": out = model(x)
             elif args.modality == "skeleton":
-                x = torch.from_numpy(np.stack([augment_and_normalize(np.load(local_path(r.skeleton_path_skel))["keypoints"], 32, False, "none") for r in b.itertuples()])).to(device); out = model(x)
+                features = [
+                    augment_and_normalize(
+                        np.load(local_path(row.skeleton_path_skel))["keypoints"],
+                        32,
+                        False,
+                        "none",
+                        repair_hand_visibility=bool(
+                            ckpt.get("hand_keypoints_repaired", False)
+                        ),
+                    )
+                    for row in b.itertuples()
+                ]
+                x = torch.from_numpy(np.stack(features)).to(device)
+                out = model(x)
             elif args.modality == "pose_tcn":
-                x = torch.from_numpy(np.stack([uniform_normalize(np.load(local_path(r.skeleton_path_skel))["keypoints"], 32) for r in b.itertuples()])).to(device); out = model(x)
+                features = [
+                    uniform_normalize(
+                        np.load(local_path(row.skeleton_path_skel))["keypoints"],
+                        32,
+                        repair_hand_visibility=bool(
+                            ckpt.get("hand_keypoints_repaired", False)
+                        ),
+                    )
+                    for row in b.itertuples()
+                ]
+                x = torch.from_numpy(np.stack(features)).to(device)
+                out = model(x)
             else:
                 s = torch.from_numpy(np.stack([pad_skeleton(local_path(r.skeleton_path_skel)) for r in b.itertuples()])).to(device); out = model(x, s)
         if device.type == "cuda": torch.cuda.synchronize()
