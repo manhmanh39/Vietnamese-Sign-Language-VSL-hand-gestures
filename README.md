@@ -61,6 +61,8 @@ python backend_app.py --host 127.0.0.1 --port 8000
 
 Open <http://127.0.0.1:8000> and use the **Video to Text**, **Text to Sign**, and **Webcam / Video Replay** tabs. The webcam panel accepts a local MP4/WebM replay file, so streaming inference can be tried without a physical webcam. For command-line checks in a second terminal:
 
+Video-to-Text and Webcam now default to the validation-tuned RGB/ST-GCN/Pose-TCN probability ensemble (weights 0.6/0.2/0.2). Its held-out offline top-1 is 36.96%; live pose extraction can differ from the offline evaluation pipeline. Webcam confidence uses validation-only temperature scaling (0.599818) and a 0.152332 abstention threshold, calibrated for about 80% coverage on the recorded validation replay. Text-to-Sign remains retrieval and concatenation of real gloss clips, not free-form translation.
+
 ```bash
 # 1. Video-to-Text (replace clip.mp4 with an isolated-sign clip)
 curl --data-binary @clip.mp4 -H 'Content-Type: video/mp4' \

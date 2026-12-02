@@ -75,6 +75,9 @@ RGB_ENSEMBLE_WEIGHT = 0.60
 RGB_TCN_WEIGHT = 0.75
 UNIFORM_RGB_WEIGHT = 0.60
 UNIFORM_POSE_WEIGHT = 0.40
+TUNED_RGB_WEIGHT = 0.60
+TUNED_STGCN_WEIGHT = 0.20
+TUNED_POSE_TCN_WEIGHT = 0.20
 MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32).reshape(1, 1, 3)
 STD = np.array([0.229, 0.224, 0.225], dtype=np.float32).reshape(1, 1, 3)
 
@@ -115,6 +118,7 @@ class VSLBackendService:
         self.frame_size = int(ckpt.get("frame_size", 224))
         self.num_frames = int(ckpt.get("num_frames", 16))
         self.pose_seq_len = 32
+        # Fit on the complete validation webcam replay split, never on test clips.
         self.confidence_calibration = {
             "rgb": {"temperature": 1.0, "threshold": CONFIDENCE_THRESHOLD},
             "uniform_pose_tcn": {"temperature": 1.0, "threshold": CONFIDENCE_THRESHOLD},
@@ -122,6 +126,7 @@ class VSLBackendService:
             "rgb_pose_tcn_ensemble": {"temperature": 1.0, "threshold": CONFIDENCE_THRESHOLD},
             "fusion": {"temperature": 1.0, "threshold": CONFIDENCE_THRESHOLD},
             "late_fusion": {"temperature": 1.0, "threshold": CONFIDENCE_THRESHOLD},
+            "validation_tuned_fusion": {"temperature": 0.599818, "threshold": 0.152332},
         }
         if WEBCAM_CALIBRATION_PATH.exists():
             calibration = json.loads(WEBCAM_CALIBRATION_PATH.read_text(encoding="utf-8"))
@@ -156,6 +161,7 @@ class VSLBackendService:
 
         self.stgcn_v2_model: Optional[AnatomicalSTGCN] = None
         self.stgcn_ensemble_models: List[AnatomicalSTGCN] = []
+        self.stgcn_checkpoint: Optional[Path] = None
         self.skeleton_checkpoint = STGCN_SPATIAL_CKPT_PATH if STGCN_SPATIAL_CKPT_PATH.exists() else STGCN_V2_CKPT_PATH
         if all(path.exists() for path in STGCN_ENSEMBLE_CKPT_PATHS):
             for path in STGCN_ENSEMBLE_CKPT_PATHS:
@@ -165,11 +171,13 @@ class VSLBackendService:
                 self.stgcn_ensemble_models.append(model.to(self.device).eval())
             self.stgcn_v2_model = self.stgcn_ensemble_models[0]
             self.skeleton_checkpoint = STGCN_ENSEMBLE_CKPT_PATHS[0]
+            self.stgcn_checkpoint = STGCN_ENSEMBLE_CKPT_PATHS[0]
         elif self.skeleton_checkpoint.exists():
             s_ckpt = torch.load(self.skeleton_checkpoint, map_location="cpu", weights_only=False)
             self.stgcn_v2_model = AnatomicalSTGCN(num_classes=self.num_classes, in_channels=7)
             self.stgcn_v2_model.load_state_dict({k: v.float() for k, v in s_ckpt["model_state_dict"].items()})
             self.stgcn_v2_model.to(self.device).eval()
+            self.stgcn_checkpoint = self.skeleton_checkpoint
 
         self.uniform_pose_tcn_models: List[PoseTemporalTCN] = []
         self.temporal_tcn_models: List[PoseTemporalTCN] = []
@@ -298,10 +306,15 @@ class VSLBackendService:
     @staticmethod
     def _has_detected_hands(keypoints: np.ndarray) -> bool:
         keypoints = np.asarray(keypoints)
-        return (
-            keypoints.ndim == 3
-            and keypoints.shape[1:] == (75, 3)
-            and bool(np.any(keypoints[:, 33:75, 2] > 0.1))
+        if keypoints.ndim != 3 or keypoints.shape[1:] != (75, 3):
+            return False
+        hands = keypoints[:, 33:75]
+        if np.any(hands[:, :, 2] > 0.1):
+            return True
+        # Training extraction stores hand coordinates but may leave visibility at zero.
+        coordinates = hands[:, :, :2]
+        return bool(
+            np.any(np.isfinite(coordinates) & (np.abs(coordinates) > 1e-6))
         )
 
     @staticmethod
@@ -342,7 +355,7 @@ class VSLBackendService:
     def predict_from_rgb_frames(
         self,
         frames_rgb: np.ndarray,
-        model_type: str = "spatial_dg",
+        model_type: str = "tuned_fusion",
         include_scores: bool = False,
         pose_frames_rgb: Optional[np.ndarray] = None,
         pose_keypoints: Optional[np.ndarray] = None,
@@ -376,6 +389,42 @@ class VSLBackendService:
                 ).mean(0)
                 probs = F.softmax(logits, dim=1)[0].cpu().numpy()
                 used_model = "uniform_pose_tcn"
+            elif model_type == "tuned_fusion":
+                if self.stgcn_v2_model is None or not self.uniform_pose_tcn_models:
+                    raise FileNotFoundError(
+                        "Validation-tuned RGB/ST-GCN/Pose-TCN checkpoints are not loaded."
+                    )
+                assert rgb_tensor is not None
+                raw_kp = (
+                    np.asarray(pose_keypoints, dtype=np.float32)
+                    if pose_keypoints is not None
+                    else self._frames_to_skel_tensor(
+                        pose_frames_rgb, preserve_sequence=True
+                    ).squeeze(0).cpu().numpy()
+                )
+                if reject_no_hands and not self._has_detected_hands(raw_kp):
+                    return self._no_match_result("validation_tuned_fusion", t0)
+                stgcn_in = torch.from_numpy(
+                    augment_and_normalize(
+                        raw_kp, seq_len=self.pose_seq_len, is_train=False, aug_mode="none"
+                    )
+                ).unsqueeze(0).to(self.device)
+                pose_tcn_in = torch.from_numpy(
+                    uniform_normalize(raw_kp, seq_len=self.pose_seq_len)
+                ).unsqueeze(0).to(self.device)
+                preprocessing_done = time.perf_counter()
+                p_rgb = F.softmax(self.rgb_model(rgb_tensor), dim=1)
+                p_stgcn = F.softmax(self.stgcn_v2_model(stgcn_in), dim=1)
+                pose_logits = torch.stack(
+                    [model(pose_tcn_in) for model in self.uniform_pose_tcn_models]
+                ).mean(0)
+                p_pose_tcn = F.softmax(pose_logits, dim=1)
+                probs = (
+                    TUNED_RGB_WEIGHT * p_rgb
+                    + TUNED_STGCN_WEIGHT * p_stgcn
+                    + TUNED_POSE_TCN_WEIGHT * p_pose_tcn
+                )[0].cpu().numpy()
+                used_model = "validation_tuned_fusion"
             elif model_type == "late_fusion":
                 if self.stgcn_v2_model is None:
                     raise FileNotFoundError("AnatomicalSTGCN_v2 checkpoint is not loaded.")
@@ -522,7 +571,7 @@ class VSLBackendService:
             result["raw_class_probabilities"] = raw_probs.astype(float).tolist()
         return result
 
-    def predict_video_file(self, video_path: str, model_type: str = "spatial_dg") -> Dict:
+    def predict_video_file(self, video_path: str, model_type: str = "tuned_fusion") -> Dict:
         capture = cv2.VideoCapture(video_path)
         if not capture.isOpened():
             capture.release()
@@ -538,7 +587,9 @@ class VSLBackendService:
         frames = sample_video_frames(video_path, num_frames=self.num_frames, frame_size=self.frame_size, is_train=False)
         if frames is None or len(frames) == 0 or np.all(frames == 0):
             raise ValueError("Video không hợp lệ hoặc không thể đọc khung hình.")
-        uses_landmarks = model_type in ("late_fusion", "stgcn_v2", "spatial_dg", "fusion", "pose")
+        uses_landmarks = model_type in (
+            "late_fusion", "stgcn_v2", "spatial_dg", "fusion", "pose", "tuned_fusion"
+        )
         if not uses_landmarks:
             return self.predict_from_rgb_frames(frames, model_type=model_type)
         pose_frames = self._sample_pose_video_frames(video_path)
@@ -784,7 +835,17 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
             cap.release()
         except Exception:
             local_cam = False
-        if svc.uniform_pose_tcn_models:
+        if (
+            svc.uniform_pose_tcn_models
+            and svc.stgcn_v2_model is not None
+            and svc.stgcn_checkpoint is not None
+        ):
+            default_recognizer = "validation_tuned_fusion"
+            skeleton_checkpoints = [
+                svc.stgcn_checkpoint.name,
+                *(path.name for path in UNIFORM_POSE_TCN_CKPT_PATHS),
+            ]
+        elif svc.uniform_pose_tcn_models:
             default_recognizer = "uniform_pose_rgb_ensemble"
             skeleton_checkpoints = [
                 path.name for path in UNIFORM_POSE_TCN_CKPT_PATHS
@@ -799,8 +860,11 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
             default_recognizer = "spatial_dg"
             skeleton_checkpoints = [str(svc.skeleton_checkpoint.name)]
         loaded_models = ["rgb", default_recognizer]
+        if svc.stgcn_v2_model is not None:
+            loaded_models.append("spatial_dg")
         if svc.uniform_pose_tcn_models:
             loaded_models.append("pose")
+            loaded_models.append("uniform_pose_rgb_ensemble")
         if svc.fusion_model is not None:
             loaded_models.append("fusion")
         return jsonify({
@@ -812,8 +876,12 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
             "num_classes": svc.num_classes,
             "loaded_models": loaded_models,
             "default_recognizer": default_recognizer,
-            "webcam_recognizer": "rgb",
-            "skeleton_checkpoint": str(svc.skeleton_checkpoint.name),
+            "webcam_recognizer": default_recognizer,
+            "skeleton_checkpoint": str(
+                svc.stgcn_checkpoint.name
+                if svc.stgcn_checkpoint is not None
+                else svc.skeleton_checkpoint.name
+            ),
             "skeleton_checkpoints": skeleton_checkpoints,
             "mediapipe_version": mp.__version__,
             "pose_input_frames": svc.pose_seq_len,
@@ -847,7 +915,7 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
         video_bytes = _extract_upload_bytes()
         if not video_bytes:
             return jsonify({"status": "error", "error_code": "EMPTY_BODY", "message": "Không nhận được dữ liệu video."}), 400
-        model_type = request.args.get("model", "spatial_dg")
+        model_type = request.args.get("model", "tuned_fusion")
         with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:
             tmp.write(video_bytes)
             tmp_path = tmp.name
@@ -903,7 +971,7 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
         if request.method == "OPTIONS":
             return ("", 204)
         data = request.get_json(silent=True) or {}
-        model_type = str(data.get("model", "rgb"))
+        model_type = str(data.get("model", "tuned_fusion"))
         reset_pose_tracker = bool(data.get("reset_pose_tracker", True))
         if reset_pose_tracker:
             svc._reset_holistic()
@@ -930,7 +998,8 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
             requested_models = data.get("models")
             if requested_models is not None:
                 supported_models = {
-                    "rgb", "pose", "spatial_dg", "stgcn_v2", "late_fusion", "fusion"
+                    "rgb", "pose", "spatial_dg", "stgcn_v2", "late_fusion",
+                    "tuned_fusion", "fusion"
                 }
                 if (
                     not isinstance(requested_models, list)
@@ -1038,11 +1107,13 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
                     "frames_received": len(frames_rgb),
                     "minimum_frames": MIN_WEBCAM_FRAMES,
                 })
-            model_type = str(data.get("model", "rgb"))
+            model_type = str(data.get("model", "tuned_fusion"))
             pose_keypoints = None
             pose_frames_processed = 0
             pose_extraction_ms = 0.0
-            if model_type in ("late_fusion", "stgcn_v2", "spatial_dg", "fusion", "pose"):
+            if model_type in (
+                "late_fusion", "stgcn_v2", "spatial_dg", "fusion", "pose", "tuned_fusion"
+            ):
                 if stream_pose_cache is None:
                     raise ValueError("Streaming pose extraction is unavailable.")
                 pose_started = time.perf_counter()

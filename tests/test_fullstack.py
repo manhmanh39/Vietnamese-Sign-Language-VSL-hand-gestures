@@ -4,6 +4,7 @@ import base64
 import json
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -56,12 +57,18 @@ class TestVSLFullStack(unittest.TestCase):
         data = r.get_json()
         self.assertEqual(data["num_classes"], 420)
         self.assertIn("rgb", data["loaded_models"])
+        self.assertIn("validation_tuned_fusion", data["loaded_models"])
+        self.assertIn("spatial_dg", data["loaded_models"])
+        self.assertIn("pose", data["loaded_models"])
         self.assertIn("uniform_pose_rgb_ensemble", data["loaded_models"])
-        self.assertEqual(data["default_recognizer"], "uniform_pose_rgb_ensemble")
+        self.assertEqual(data["default_recognizer"], "validation_tuned_fusion")
+        self.assertEqual(data["webcam_recognizer"], "validation_tuned_fusion")
 
         r2 = self.client.get("/api/v1/labels")
         self.assertEqual(r2.status_code, 200)
         self.assertEqual(r2.get_json()["count"], 420)
+        homepage = self.client.get("/").get_data(as_text=True)
+        self.assertIn('value="tuned_fusion" selected', homepage)
 
     def test_05_recognize_real_video_and_invalid_video(self):
         v_path = ROOT / self.sample_row["video_path"]
@@ -72,7 +79,7 @@ class TestVSLFullStack(unittest.TestCase):
         self.assertIn("gloss", data)
         self.assertIn("confidence", data)
         self.assertEqual(len(data["top5"]), 5)
-        self.assertEqual(data["model_used"], "uniform_pose_rgb_ensemble")
+        self.assertEqual(data["model_used"], "validation_tuned_fusion")
 
         # Invalid video bytes
         r_bad = self.client.post("/api/v1/recognize-clip", data=b"not_a_video", content_type="video/mp4")
@@ -123,7 +130,7 @@ class TestVSLFullStack(unittest.TestCase):
         data = r.get_json()
         self.assertIn("gloss", data)
         self.assertEqual(data["frames_received"], 4)
-        self.assertEqual(data["model_used"], "rgb")
+        self.assertEqual(data["model_used"], "validation_tuned_fusion")
 
     def test_08_webcam_rejects_too_short_clip_and_missing_hands(self):
         v_path = str(ROOT / self.sample_row["video_path"])
@@ -142,6 +149,21 @@ class TestVSLFullStack(unittest.TestCase):
 
         no_hands = np.zeros((4, 75, 3), dtype=np.float32)
         self.assertFalse(VSLBackendService._has_detected_hands(no_hands))
+        fake_tracker = SimpleNamespace(
+            process=lambda frame: SimpleNamespace(
+                pose_landmarks=None,
+                left_hand_landmarks=SimpleNamespace(
+                    landmark=[SimpleNamespace(x=0.5, y=0.5, visibility=0.0)]
+                ),
+                right_hand_landmarks=None,
+            )
+        )
+        extracted = VSLBackendService._extract_keypoints(
+            fake_tracker, np.zeros((2, 2, 3), dtype=np.uint8)
+        )
+        self.assertEqual(extracted[33, 2], 0.0)
+        self.assertTrue(VSLBackendService._has_detected_hands(extracted[None, ...]))
+
         pose_service = object.__new__(VSLBackendService)
         pose_service.device = torch.device("cpu")
         pose_service._frames_to_rgb_tensor = lambda frames: torch.zeros(1, 4, 3, 224, 224)
@@ -156,6 +178,14 @@ class TestVSLFullStack(unittest.TestCase):
             reject_no_hands=True,
         )
         self.assertEqual(no_match["status"], "no_match")
+        pose_service.uniform_pose_tcn_models = [object()]
+        tuned_no_match = pose_service.predict_from_rgb_frames(
+            np.zeros((4, 224, 224, 3), dtype=np.uint8),
+            model_type="tuned_fusion",
+            pose_keypoints=no_hands,
+            reject_no_hands=True,
+        )
+        self.assertEqual(tuned_no_match["status"], "no_match")
         no_hands[0, 33, 2] = 1.0
         self.assertTrue(VSLBackendService._has_detected_hands(no_hands))
 

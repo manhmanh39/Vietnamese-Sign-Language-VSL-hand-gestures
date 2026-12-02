@@ -53,7 +53,9 @@
           <div>
             <label for="v2tModel">Mô hình</label>
             <select id="v2tModel">
-              <option value="spatial_dg" selected>RGB + 2-seed uniform Pose TCN</option>
+              <option value="tuned_fusion" selected>Ensemble tuned trên validation (RGB + ST-GCN + Pose TCN)</option>
+              <option value="pose">2-seed Pose TCN</option>
+              <option value="spatial_dg">RGB + 2-seed uniform Pose TCN</option>
               <option value="rgb">RGB temporal baseline</option>
               <option value="late_fusion">Legacy late fusion</option>
               <option value="fusion">Legacy cross-modal fusion</option>
@@ -123,7 +125,9 @@
         </div>
         <label for="camModel">Mô hình real-time</label>
         <select id="camModel">
-          <option value="rgb" selected>RGB temporal baseline</option>
+          <option value="tuned_fusion" selected>Ensemble tuned trên validation</option>
+          <option value="pose">2-seed Pose TCN</option>
+          <option value="rgb">RGB temporal baseline</option>
           <option value="spatial_dg">RGB + 2-seed uniform Pose TCN</option>
           <option value="fusion">Legacy cross-modal fusion</option>
         </select>
