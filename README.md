@@ -11,7 +11,7 @@ This is research software, not a translation or interpretation service. Continuo
 ## Fresh install
 
 ```bash
-git clone https://github.com/manhmanh39/Vietnamese-Sign-Language-VSL-hand-gestures.git
+git clone --branch clean-final --single-branch https://github.com/manhmanh39/Vietnamese-Sign-Language-VSL-hand-gestures.git
 cd Vietnamese-Sign-Language-VSL-hand-gestures
 git lfs pull
 python3 -m venv .venv
@@ -30,7 +30,7 @@ The following checkpoints are versioned through Git LFS, not normal Git blobs:
 | --- | ---: | --- |
 | `checkpoints_combined_resnet50/sign_model_best.pt` | 110 MiB | RGB ResNet-50 + BiGRU recognizer |
 | `checkpoints_fusion/fusion_viesign10k_best.pt` | 116 MiB | optional RGB/pose fusion model |
-| `checkpoints_skeleton/stgcn_dg_best_spatial_seed42_best.pt` | 2.5 MiB | fallback spatial-DG pose recognizer |
+| `checkpoints_skeleton/stgcn_dg_best_spatial_seed42_best.pt` | 2.5 MiB | validation-tuned fusion component and fallback spatial-DG pose recognizer |
 | `research_checkpoints/pose_temporal_uniform_v4/pose_temporal_uniform_v4_seed{42,123}_best.pt` | 7.0 MiB each | default two-model pose TCN ensemble |
 | `assets/linguistics/{lexicon,grammar_rules}.json` | 872 KiB combined | Vietnamese grammar rendering |
 | `assets/labels/class_to_idx.json` | 12 KiB | class-label reference |
