@@ -35,7 +35,7 @@ The following checkpoints are versioned through Git LFS, not normal Git blobs:
 | `assets/linguistics/{lexicon,grammar_rules}.json` | 872 KiB combined | Vietnamese grammar rendering |
 | `assets/labels/class_to_idx.json` | 12 KiB | class-label reference |
 
-No videos, pose caches, manifests, raw datasets, reports, or training outputs are included. The 67 MiB TriViS motion index is also excluded because its entries depend on excluded source media.
+No videos, pose caches, raw datasets, or model training outputs are included. Research reports and metadata-only audit summaries are included; the 67 MiB TriViS motion index is excluded because its entries depend on excluded source media.
 
 ## Optional data for Text-to-Sign clips and avatar motion
 

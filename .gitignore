@@ -17,6 +17,7 @@ eggs/
 .eggs/
 lib/
 lib64/
+CVCourse/
 parts/
 sdist/
 var/
@@ -112,12 +113,11 @@ events.out.tfevents*
 !/research_checkpoints/pose_temporal_uniform_v4/pose_temporal_uniform_v4_seed123_best.pt
 /frontend/static/t2v_*.mp4
 
-# Keep the Text-to-Sign runtime index and matching vocabulary, not source data
+# Keep Text-to-Sign metadata and vocabulary; exclude the derived motion index
 /adapters/*
 !/adapters/trivis_sequence/
 /adapters/trivis_sequence/*
 !/adapters/trivis_sequence/v3/
 /adapters/trivis_sequence/v3/*
-!/adapters/trivis_sequence/v3/gloss_motion_index.json
 !/adapters/trivis_sequence/v3/gloss_motion_index_summary.json
 !/adapters/trivis_sequence/v3/v3_gloss_vocabulary.json

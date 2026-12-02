@@ -1,0 +1,213 @@
+{
+  "checkpoints": [
+    {
+      "path": "research_checkpoints/dwpose_tcn/dwpose_tcn_seed123_best.pt",
+      "sha256": "db364b3067e1dcd6f304ffa7e6c414afe2adde2504e3b914668024721f80d424",
+      "bytes": 6738102
+    },
+    {
+      "path": "research_checkpoints/dwpose_tcn/dwpose_tcn_seed42_best.pt",
+      "sha256": "52f85887dc82b8a2fa563a1be2c32cedacef86929bbdb16297f5093e400997e3",
+      "bytes": 6738033
+    },
+    {
+      "path": "research_checkpoints/multimodal/frozen_probability_fusion_seed123.pt",
+      "sha256": "27a2d8ff5bf5308ac3d5ca1669f89f7b4b16808842a9217362a57fb33715fe78",
+      "bytes": 1929
+    },
+    {
+      "path": "research_checkpoints/pose_loso/pose_tcn_loso_signer1_seed42_best.pt",
+      "sha256": "99afe4c45e3dee762dd26a54e3f67252064450c5d7cbee7fb37e45cb5a0e679e",
+      "bytes": 7303744
+    },
+    {
+      "path": "research_checkpoints/pose_loso/pose_tcn_loso_signer9_seed42_best.pt",
+      "sha256": "f9a8b6d35be0b7e1ea5451961c443e963b68b9d9ffc05bb58b12863790caaa98",
+      "bytes": 7303744
+    },
+    {
+      "path": "research_checkpoints/pose_temporal_uniform_v4/pose_temporal_uniform_v4_seed123_best.pt",
+      "sha256": "a7ebb1c6f8554f16e60932d16336be55995567abd239c9e24adc7bbdb251751a",
+      "bytes": 7303924
+    },
+    {
+      "path": "research_checkpoints/pose_temporal_uniform_v4/pose_temporal_uniform_v4_seed42_best.pt",
+      "sha256": "feaf6051a04589e57516cbe67747fab7e06ac003a9f474e67ec3007d1ba26b04",
+      "bytes": 7303879
+    },
+    {
+      "path": "research_checkpoints/pose_uniform_balanced_v5/pose_uniform_v5_balanced_softmax_seed42_best.pt",
+      "sha256": "6ceb58ff99ac2a9b5db4d33d62bab84a606db11af69987b138ee36ba7e82c7f9",
+      "bytes": 7304239
+    },
+    {
+      "path": "research_checkpoints/pose_uniform_balanced_v5/pose_uniform_v5_sampler_seed42_best.pt",
+      "sha256": "6b84446d68240cd47553c77134b2e2e6c23483797738333600ba56537b0df28d",
+      "bytes": 7303834
+    },
+    {
+      "path": "research_checkpoints/r2plus1d/r2plus1d18_seed42_best.pt",
+      "sha256": "0860280fac37575047da7404022b3ad69cc9c2dc0a05a78b5e3bbb403f49c7e5",
+      "bytes": 126244665
+    },
+    {
+      "path": "research_checkpoints/rgb_crossdataset/rgb_temporal_signconnect_seed42_best.pt",
+      "sha256": "93bbaf82ce05358d4cbdd8c39f3a21706d341f41f3d44a282d01c6826c69d036",
+      "bytes": 21935659
+    },
+    {
+      "path": "research_checkpoints/rgb_crossdataset_full/rgb_temporal_crossdataset_full_seed42_best.pt",
+      "sha256": "344a5218b694dd668331af6a23c06c53b4ce5ba69860ea12e89a87901486cf6d",
+      "bytes": 21935957
+    },
+    {
+      "path": "research_checkpoints/stgcn_v2/stgcn_v2_seed123_best.pt",
+      "sha256": "a51bc1775449cea179192776abd2dacc6be1628bc53dae3e15d3f23fc3efdc04",
+      "bytes": 2575054
+    },
+    {
+      "path": "research_checkpoints/uniform_pose_rgb_ensemble/uniform_pose_rgb_ensemble_seed12342.pt",
+      "sha256": "8e643a896351f9314716ae40bb8d81ac25bd7c3bd5377caec8f3aeb1f78f0c4d",
+      "bytes": 1941
+    }
+  ],
+  "reports": [
+    {
+      "path": "research_reports/dwpose_tcn/dwpose_seed42_benchmark.json",
+      "sha256": "fe43fa11efc03ca966ca47ef7d94eafc0e4068709976b7b9c514f719f1877aeb",
+      "bytes": 451
+    },
+    {
+      "path": "research_reports/dwpose_tcn/dwpose_tcn_seed123.json",
+      "sha256": "4f948179c8b7efebd99f797b8e3df8be55699c70bafcc21bb506c09b32bcded2",
+      "bytes": 15027
+    },
+    {
+      "path": "research_reports/dwpose_tcn/dwpose_tcn_seed42.json",
+      "sha256": "e5bfde07e66daaa920bd86bfa07e0b3e2e6cf1108a1caa9c9e5836eec2740b1e",
+      "bytes": 25809
+    },
+    {
+      "path": "research_reports/error_analysis_gap.json",
+      "sha256": "6e5839a1581d869c2f31dd588ba9ebe7414a648d9eb685a1765be8b0400c431d",
+      "bytes": 7075
+    },
+    {
+      "path": "research_reports/multimodal/frozen_probability_fusion_seed123.json",
+      "sha256": "661aba7bf8ea0fb7d83fa54c7b58d1cadd32f9d5cf711115677dd450901d3714",
+      "bytes": 826
+    },
+    {
+      "path": "research_reports/pose_loso/pose_tcn_loso_signer1_seed42.json",
+      "sha256": "cc9c5b08b952d5fcba6104c28ee7ded1d7f7a05eb7a178d8c836db22b95c61f0",
+      "bytes": 12885
+    },
+    {
+      "path": "research_reports/pose_loso/pose_tcn_loso_signer9_seed42.json",
+      "sha256": "65df2c276002dca2bcd6d5f0fab3b37590fc9668d478e9fb7f343e9e90cf77ac",
+      "bytes": 12869
+    },
+    {
+      "path": "research_reports/pose_temporal_uniform_v4/pose_temporal_uniform_v4_seed123.json",
+      "sha256": "5c0f74f4e45766647e436aefca1882f207903e9878526bba41616ec23a96a4f5",
+      "bytes": 10561
+    },
+    {
+      "path": "research_reports/pose_temporal_uniform_v4/pose_temporal_uniform_v4_seed42.json",
+      "sha256": "2e974691099ae4616258d3a060f3c36102ecba84f33950e372bad036dcba39f2",
+      "bytes": 11303
+    },
+    {
+      "path": "research_reports/pose_uniform_balanced_v5/pose_uniform_v5_balanced_softmax_seed42.json",
+      "sha256": "6100c1b80a0102bff0977c5c5abeebc3e4e8b8850d507caa33d5182097d0a681",
+      "bytes": 10727
+    },
+    {
+      "path": "research_reports/pose_uniform_balanced_v5/pose_uniform_v5_sampler_seed42.json",
+      "sha256": "637c057a3f8801dc6880cada9b7b2977c41f2674e9e65ce6d25735c6c3cc68cb",
+      "bytes": 12885
+    },
+    {
+      "path": "research_reports/rgb_crossdataset/rgb_temporal_signconnect_seed42.json",
+      "sha256": "22a117bc0531bab005a3891a02b1acc3195247370d087efe478b2ba5d403287b",
+      "bytes": 6730
+    },
+    {
+      "path": "research_reports/rgb_crossdataset_full/rgb_temporal_crossdataset_full_seed42.json",
+      "sha256": "ad6ee176fedfbf433a83e36a0eda246c365fd5b2f5d1602ea94bff8f4147bc97",
+      "bytes": 8207
+    },
+    {
+      "path": "research_reports/text_to_gloss/trivis_semantic_retrieval_evaluation.json",
+      "sha256": "35d690eee3a6e8d5932f922e080af62f29cde5bb450689f35d8254e5e4f07f0e",
+      "bytes": 2180
+    },
+    {
+      "path": "research_reports/text_to_gloss/trivis_semantic_retrieval_v2.json",
+      "sha256": "dd8f99cd1389cf0c24d90e6c24906c05e9336da1a47ec6b4b6cb977b18612b8d",
+      "bytes": 1453
+    },
+    {
+      "path": "research_reports/text_to_gloss/trivis_text_gloss_baseline.json",
+      "sha256": "5a67c957c0734b2a543231e6656487d4992e15c8c7b0303e762418e188f779cc",
+      "bytes": 750
+    },
+    {
+      "path": "research_reports/text_to_sign_v3/text_to_gloss_v3_baselines.json",
+      "sha256": "6f74d107ae10e965aa0feefdf8e4c595f3f2a7b8580035660d9aed49453a5f5d",
+      "bytes": 2801
+    },
+    {
+      "path": "research_reports/uniform_pose_rgb_ensemble/detailed_eval.json",
+      "sha256": "451f18995874e0aa08f5137aada07ffa3be3794b8cc70259ea6d398810c27536",
+      "bytes": 44043
+    },
+    {
+      "path": "research_reports/uniform_pose_rgb_ensemble/uniform_pose_rgb_ensemble.json",
+      "sha256": "76d6526c53057ccdb733761cce074bf0d539f50c223332407baf09dee080562a",
+      "bytes": 4821
+    },
+    {
+      "path": "research_reports/webcam_pose_v5_benchmark.json",
+      "sha256": "d8e1a72af98347a4ddb26d9ba94c28246eeadb85840b369a8fc9edfdb511901d",
+      "bytes": 434
+    }
+  ],
+  "scripts": [
+    {
+      "path": "train_r2plus1d_viesign.py",
+      "sha256": "e5fb49fd6a1872c7a2357bb0a0e7609881666ed95afe7a6971eae5d3faa70411",
+      "bytes": 11685
+    },
+    {
+      "path": "train_stgcn_v2_research.py",
+      "sha256": "0d6d3d68bd08f40055284b21247d715099e449e4499968b57d66d7c162cfb267",
+      "bytes": 7513
+    },
+    {
+      "path": "train_multimodal_research.py",
+      "sha256": "cf17f7c2a4b52a0cfab1a723c3d81e2692166109dd51b910d6d9c0684df6bd9f",
+      "bytes": 5749
+    },
+    {
+      "path": "train_rgb_crossdataset_research.py",
+      "sha256": "18c63d38ec74564043067ce8af0da45ea7999068c6f12327b56daa1add7430e6",
+      "bytes": 9992
+    },
+    {
+      "path": "train_dwpose_tcn_research.py",
+      "sha256": "764f9bf395c3106fec051a2d2ec8ac4bf7769057730bd21d639156cb174b9208",
+      "bytes": 11612
+    },
+    {
+      "path": "research_benchmark_dwpose.py",
+      "sha256": "784d7ad228a4e93137fd361ff007d9cd43d20e88d1c7dd9b0f56690caea01b8b",
+      "bytes": 2568
+    },
+    {
+      "path": "build_research_artifact_manifest.py",
+      "sha256": "0c5bb3fa194fa2afde3c4b49a4da5889694632c2f3884d6bc42b670df1b46598",
+      "bytes": 1614
+    }
+  ]
+}
