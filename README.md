@@ -101,11 +101,15 @@ python3 scripts/evaluate.py --split test --output-dir results/test --modality po
 python3 scripts/evaluate.py --split test --output-dir results/test --modality fusion --checkpoint checkpoints_fusion/fusion_viesign10k_best.pt
 python3 scripts/tune_fusion.py --val-results-dir results/val --test-results-dir results/test --output results/fusion_weights.json
 python3 scripts/audit.py
+python3 scripts/paired_bootstrap.py
 python3 scripts/summarize_ablation.py --results-dir results/test
 python3 scripts/error_analysis.py --predictions results/test/predictions_pose_tcn.csv --output results/test/error_summary_pose_tcn.md
+python3 scripts/gradcam_rgb.py --video path/to/isolated_sign.mp4
 ```
 
 The evaluator saves per-class metrics, confusion matrices, per-sample predictions, and compressed per-class probability arrays. Keep validation and test output directories separate: fusion weights are selected only from validation probabilities, then applied once to test probabilities. Metrics include a seeded 95% bootstrap interval for top-1 accuracy and the runtime environment. `--device cpu` and `--device cuda` provide comparable latency measurements on each available target; do not compare latency between different devices as though it were a model-only ablation. The split audit checks signer separation, but it does not establish generalization to signers outside this dataset.
+
+The paired comparison reports a bootstrap interval for the top-1 difference and an exact McNemar test. The RGB Grad-CAM command writes a qualitative frame-grid image to `results/gradcam_rgb.png`; it is not a causal explanation.
 
 ## Limitations
 

@@ -4,9 +4,12 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+import torch
 
 from scripts.error_analysis import confidence_breakdown, frame_count_breakdown
 from scripts.evaluate import bootstrap_top1_ci
+from scripts.gradcam_rgb import gradcam_maps
+from scripts.paired_bootstrap import paired_comparison
 from scripts.summarize_ablation import baseline_metrics
 from scripts.tune_fusion import score_predictions, tune_weights
 
@@ -74,6 +77,43 @@ class EvaluationToolTests(unittest.TestCase):
         self.assertEqual(result["majority_top1"], 0.5)
         self.assertEqual(result["random_top1"], 0.25)
         self.assertEqual(result["random_top5"], 1.0)
+
+    def test_paired_comparison_aligns_samples_and_reports_exact_test(self):
+        baseline = {
+            "a": (1, 1),
+            "b": (1, 1),
+            "c": (1, 0),
+            "d": (1, 0),
+        }
+        fusion = {
+            "d": (1, 0),
+            "c": (1, 1),
+            "b": (1, 1),
+            "a": (1, 1),
+        }
+
+        result = paired_comparison(fusion, baseline, seed=3, replicates=100)
+
+        self.assertEqual(result["samples"], 4)
+        self.assertEqual(result["delta_top1"], 0.25)
+        self.assertEqual(result["mcnemar_discordant"]["fusion_only_correct"], 1)
+        self.assertEqual(result["mcnemar_discordant"]["baseline_only_correct"], 0)
+        self.assertEqual(result["bootstrap_replicates"], 100)
+
+    def test_gradcam_maps_are_resized_and_normalized_per_frame(self):
+        activations = np.random.default_rng(1).normal(size=(2, 4, 7, 7)).astype(np.float32)
+        gradients = np.random.default_rng(2).normal(size=(2, 4, 7, 7)).astype(np.float32)
+
+        maps = gradcam_maps(
+            torch.from_numpy(activations),
+            torch.from_numpy(gradients),
+            output_size=32,
+        )
+
+        self.assertEqual(tuple(maps.shape), (2, 32, 32))
+        self.assertTrue(torch.isfinite(maps).all())
+        self.assertGreaterEqual(float(maps.min()), 0.0)
+        self.assertLessEqual(float(maps.max()), 1.0)
 
 
 if __name__ == "__main__":

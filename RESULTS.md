@@ -14,7 +14,7 @@ The evaluation CLI was run in `.venv` with Python 3.10.12, PyTorch 2.6.0+cu124, 
 | Learned RGB/skeleton fusion checkpoint | 15.76% (13.37–18.04%) | 24.02% | 0.1506 | 0.1350 |
 | Validation-tuned probability fusion | 36.96% (34.02–40.11%) | 57.61% | 0.3225 | 0.3376 |
 
-The validation search selected `(RGB, skeleton, pose TCN) = (0.6, 0.2, 0.2)` from a 0.1-step simplex: validation top-1 49.94%, top-5 69.43%, macro-F1 0.4347. Test performance was then measured with these fixed weights. The test confidence intervals for tuned fusion and pose TCN overlap, so the 3.70-point difference is not evidence by itself of a statistically significant improvement. The learned fusion checkpoint underperformed each standalone pose model and remains a negative result.
+The validation search selected `(RGB, skeleton, pose TCN) = (0.6, 0.2, 0.2)` from a 0.1-step simplex: validation top-1 49.94%, top-5 69.43%, macro-F1 0.4347. Test performance was then measured with these fixed weights. Although the independent top-1 confidence intervals overlap, the paired 5,000-resample bootstrap on the same 920 clips gives a difference of +3.70 percentage points (95% CI +1.63 to +5.76 points). Exact two-sided McNemar testing gives p=0.00077 (66 fusion-only correct vs 32 pose-only correct). The tuned fusion therefore improves over this pose-TCN baseline on this test split; this does not establish generalization beyond this dataset. The learned fusion checkpoint underperformed each standalone pose model and remains a negative result.
 
 Baselines on the same test split: uniform random expected top-1 is 0.24% and top-5 1.19%; predicting the most frequent training class (class 340) gives 0.87% top-1. The split audit and preprocessing/provenance audit both pass. The latter confirms exact RGB evaluation/webcam tensor parity and validation-only fusion provenance. Scale invariance holds to numerical tolerance for landmarks with confidence >=0.3; low-confidence/missing joints are less stable due to normalization floors, and the checkpoint preprocessing has intentionally not been changed.
 
@@ -34,13 +34,17 @@ python scripts/evaluate.py --split test --output-dir results/test --modality ske
 python scripts/evaluate.py --split test --output-dir results/test --modality pose_tcn --checkpoint research_checkpoints/pose_temporal_uniform_v4/pose_temporal_uniform_v4_seed42_best.pt
 python scripts/evaluate.py --split test --output-dir results/test --modality fusion --checkpoint checkpoints_fusion/fusion_viesign10k_best.pt
 python scripts/tune_fusion.py --val-results-dir results/val --test-results-dir results/test --output results/fusion_weights.json
+python scripts/paired_bootstrap.py
 python scripts/summarize_ablation.py --results-dir results/test
 python scripts/error_analysis.py --predictions results/test/predictions_pose_tcn.csv --output results/test/error_summary_pose_tcn.md
+python scripts/gradcam_rgb.py --video VSL_Dataset/VieSign-10K/VieSign10K/video_raw/A0001.mp4
 ```
 
 The evaluator writes per-class CSV, confusion matrix, predictions, and compressed class-probability arrays. The probability arrays let `scripts/tune_fusion.py` search a 0.1-step simplex over RGB, skeleton, and pose-TCN probabilities on validation, then optionally score the selected weights on test. It emits `results/fusion_weights.json` plus `metrics_late_fusion.json` and `predictions_late_fusion.csv` in the test result directory. This is post-hoc score fusion and does not change the learned fusion checkpoint.
 
 The evaluator includes seed/runtime metadata and a seeded percentile 95% bootstrap interval for top-1 accuracy. The error-analysis script reports top confusions, error rates for `<16`, `16–32`, and `>32` frame clips, confidence buckets, and the ten lowest-F1 classes. `scripts/summarize_ablation.py` emits the ablation and latency tables and derives random and train-majority baselines from the manifest. `scripts/capture_environment.py` writes the active environment to `requirements.lock`.
+
+`scripts/paired_bootstrap.py` aligns prediction files by sample ID and reports paired bootstrap confidence intervals plus an exact McNemar p-value. `scripts/gradcam_rgb.py` exports a 4×4 Grad-CAM overlay grid for the RGB ResNet-50; treat it as a qualitative localization aid, not a causal explanation.
 
 Run `python3 scripts/audit_evaluation_setup.py` first to record split counts, signer overlap, duplicate sample IDs, and label-map coverage in `results/evaluation_audit.json`; then run `python3 scripts/audit.py` to check preprocessing parity, pose normalization, and validation-fusion provenance. The current split is signer-disjoint; this does not prove cross-dataset or unseen-signer performance.
 
