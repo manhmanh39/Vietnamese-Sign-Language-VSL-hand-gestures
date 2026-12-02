@@ -56,5 +56,51 @@
     "taxonomy": "heuristic",
     "citation": "Calibrated: Bare adjective predicates (Con chuột yếu, Màn màu trắng) are natural without forced 'rất'",
     "description": "Retains bare adjectival predicates without inserting unsolicited degree adverbs unless explicit in glosses."
+  },
+  "vietnamese_to_gloss": {
+    "direction": "Vietnamese sentence -> locally available VSL gloss sequence",
+    "limitation": "These conservative heuristics are not a complete or linguistically validated VSL grammar. A rule is applied only when its required gloss assets are available.",
+    "rules": [
+      {
+        "rule_id": "R_S2G_THANKS",
+        "name": "Thanking Formula",
+        "taxonomy": "heuristic",
+        "pattern": ["CẢM_ƠN", "RECIPIENT", "ĐÃ", "ACTION"],
+        "target": ["CẢM_ƠN", "RECIPIENT", "ACTION"],
+        "description": "In a thanking formula, omit the Vietnamese perfective auxiliary while retaining recipient and action."
+      },
+      {
+        "rule_id": "R_S2G_FREQUENCY",
+        "name": "Post-predicate Frequency",
+        "taxonomy": "heuristic",
+        "pattern": ["SUBJECT", "ADV_FREQUENCY", "PREDICATE"],
+        "target": ["SUBJECT", "PREDICATE", "ADV_FREQUENCY"],
+        "description": "Moves an available frequency expression after its immediately following predicate."
+      },
+      {
+        "rule_id": "R_S2G_NEGATION",
+        "name": "Post-predicate Negation",
+        "taxonomy": "heuristic",
+        "pattern": ["NEG", "PREDICATE"],
+        "target": ["PREDICATE", "NEG"],
+        "description": "Moves a Vietnamese pre-predicate negation gloss after the predicate when both gloss assets exist."
+      },
+      {
+        "rule_id": "R_S2G_WH_FINAL",
+        "name": "Terminal Wh Marker",
+        "taxonomy": "heuristic",
+        "pattern": ["WH_MARKER"],
+        "target": ["WH_MARKER at sequence end"],
+        "description": "Places available wh-question glosses at the end of the sequence."
+      },
+      {
+        "rule_id": "R_S2G_TIME_TOPIC",
+        "name": "Time-topic Fronting",
+        "taxonomy": "heuristic",
+        "pattern": ["TIME expression outside sequence-initial position"],
+        "target": ["TIME expression", "remaining sequence"],
+        "description": "Fronts available time expressions as a conservative time-topic heuristic."
+      }
+    ]
   }
 }

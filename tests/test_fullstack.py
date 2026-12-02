@@ -3,6 +3,7 @@
 import base64
 import json
 import unittest
+import unicodedata
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -21,10 +22,25 @@ from train_skeleton_islr import load_mediapipe_npz
 from train_skeleton_stgcn_dg import augment_and_normalize
 from train_pose_temporal_uniform_v4 import uniform_normalize
 from hand_keypoint_preprocessing import repair_hand_keypoints
-from backend_app import VSLBackendService, create_app, sample_webcam_pose_frames
+from backend_app import (
+    VSLBackendService,
+    create_app,
+    normalize_gloss_lookup_text,
+    sample_webcam_pose_frames,
+)
 
 
 class TestVSLFullStack(unittest.TestCase):
+    def test_text_to_gloss_normalizes_unicode_for_chu_re(self):
+        decomposed = unicodedata.normalize("NFD", "chú rể")
+        self.assertEqual(normalize_gloss_lookup_text(decomposed), "chú rể")
+        matched, unmatched, aliases = self.service.match_text_to_glosses(
+            "  CHÚ   RỂ! "
+        )
+        self.assertEqual(matched, ["chú rể"])
+        self.assertEqual(unmatched, [])
+        self.assertEqual(aliases, [])
+
     def test_webcam_pose_sampling_matches_training_stride(self):
         frames = np.arange(20, dtype=np.uint8).reshape(20, 1, 1, 1)
 
@@ -181,6 +197,42 @@ class TestVSLFullStack(unittest.TestCase):
         )
         self.assertEqual(unmatched.status_code, 200)
         self.assertEqual(unmatched.get_json()["status"], "no_match")
+
+    def test_text_to_sign_returns_rule_based_gloss_order(self):
+        response = self.client.post(
+            "/api/v1/text-to-sign",
+            data=json.dumps({
+                "text": "em trai thường xuyên học giỏi",
+                "mode": "video",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertEqual(
+            data["gloss_sequence"],
+            ["em trai", "học giỏi", "thường xuyên"],
+        )
+        self.assertEqual(
+            [rule["rule_id"] for rule in data["applied_rules"]],
+            ["R_S2G_FREQUENCY"],
+        )
+        self.assertEqual(data["unmatched_tokens"], [])
+
+    def test_translate_gloss_sequence_applies_rules_to_full_context(self):
+        response = self.client.post(
+            "/api/v1/translate-gloss-sequence",
+            data=json.dumps({"glosses": ["tôi", "hiểu", "không"]}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertEqual(data["gloss_sequence"], ["tôi", "hiểu", "không"])
+        self.assertEqual(data["vietnamese"], "Tôi không hiểu.")
+        self.assertEqual(
+            [rule["rule_id"] for rule in data["applied_rules"]],
+            ["R_NEG_INVERSION"],
+        )
 
     def test_07_webcam_frame_batch_inference(self):
         # Create 4 encoded JPEG frames from a real video

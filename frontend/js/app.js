@@ -27,6 +27,7 @@ let camSegmentRecording = false;
 let camSegmentBusy = false;
 let camSegmentFrames = [];
 let camSentence = [];
+let camTranslationRequest = 0;
 let camCaptureFps = 20;
 let camPoseFrameStride = 4;
 let camSegmentMaxFrames = 240;
@@ -38,6 +39,50 @@ function renderCamSentence() {
     : 'Chưa có gloss';
   ui.camSentenceUndo.disabled = camSentence.length === 0;
   ui.camSentenceClear.disabled = camSentence.length === 0;
+}
+
+function renderCamContext() {
+  ui.camContextGlosses.textContent = camSequence.length
+    ? camSequence.join(' → ')
+    : 'Chưa có gloss';
+  ui.camContextClear.disabled = camSequence.length === 0;
+}
+
+function appendCamContextGloss(gloss) {
+  camSequence.push(gloss);
+  renderCamContext();
+  updateCamContextTranslation();
+  ui.camSegmentStatus.textContent = `Đã thêm “${gloss}” vào câu. Chọn dấu tiếp theo hoặc xóa lịch sử khi muốn bắt đầu câu mới.`;
+}
+
+async function updateCamContextTranslation() {
+  const requestId = ++camTranslationRequest;
+  const glosses = [...camSequence];
+  if (!glosses.length) {
+    ui.camContextVietnamese.textContent = 'Chưa có câu';
+    ui.camContextRules.textContent = '';
+    return;
+  }
+
+  ui.camContextVietnamese.textContent = 'Đang cập nhật câu...';
+  try {
+    const data = await request(
+      backend(ui.url.value),
+      'translate-gloss-sequence',
+      { glosses },
+      null,
+      true,
+    );
+    if (requestId !== camTranslationRequest) return;
+    ui.camContextVietnamese.textContent = data.vietnamese || 'Chưa đủ gloss để tạo câu.';
+    ui.camContextRules.textContent = (data.applied_rules || [])
+      .map(rule => rule.description)
+      .join(' · ');
+  } catch (error) {
+    if (requestId !== camTranslationRequest) return;
+    ui.camContextVietnamese.textContent = `Chưa dịch được chuỗi gloss: ${error.message}`;
+    ui.camContextRules.textContent = '';
+  }
 }
 
 function stopWebcam() {
@@ -239,8 +284,17 @@ ui.t2vBtn.onclick = async () => {
     const data = await request(base, 'text-to-sign', { text, mode: ui.t2vMode.value }, null, true);
     const matched = (data.matched_glosses || []).map(escapeHtml).join(' → ') || 'Không có';
     let html = `<p><strong>Gloss khớp dữ liệu:</strong> ${matched}</p>`;
+    if (data.gloss_sequence?.length) {
+      html += `<p><strong>Chuỗi gloss sau luật:</strong> ${data.gloss_sequence.map(escapeHtml).join(' → ')}</p>`;
+    }
     if (data.rendered_glosses?.length) {
       html += `<p><strong>Đã render:</strong> ${data.rendered_glosses.map(escapeHtml).join(' → ')}</p>`;
+    }
+    if (data.applied_rules?.length) {
+      html += `<p><strong>Luật đã áp dụng:</strong> ${data.applied_rules.map(rule => escapeHtml(rule.description)).join(' · ')}</p>`;
+    }
+    if (data.unrecognized_tokens?.length) {
+      html += `<p class="warn"><strong>Từ chưa có trong từ điển:</strong> ${data.unrecognized_tokens.map(escapeHtml).join(', ')}</p>`;
     }
     if (data.aliases_applied?.length) {
       const aliases = data.aliases_applied
@@ -334,7 +388,7 @@ ui.camStreamBtn.onclick = () => {
   const ctx = ui.camCanvas.getContext('2d');
   camBuffer = [];
   camFrameTimes = [];
-  camSequence = [];
+  renderCamContext();
   ui.camStreamBtn.hidden = true;
   ui.camStopBtn.hidden = false;
   ui.camSegmentStart.disabled = false;
@@ -395,7 +449,8 @@ ui.camStreamBtn.onclick = () => {
       const newestFrameToTextMs = Math.round(displayedAt - newestFrameCapturedAt);
       if (data.emitted_gloss) {
         camSequence.push(data.emitted_gloss);
-        if (camSequence.length > 20) camSequence.shift();
+        renderCamContext();
+        updateCamContextTranslation();
       }
       const currentGloss = data.stable_gloss;
       const top3 = data.top3.map(x => `<li>${x.gloss} · ${(x.confidence * 100).toFixed(1)}%</li>`).join('');
@@ -408,7 +463,6 @@ ui.camStreamBtn.onclick = () => {
         <p class="answer">${currentGloss || (data.status === 'uncertain' ? 'Chưa đủ tin cậy' : 'Đang xác nhận...')}</p>
         <div class="bar-wrap"><div class="bar-fill" style="width:${Math.min(100, data.confidence * 100)}%"></div></div>
         <p><strong>Trạng thái:</strong> ${data.status === 'uncertain' ? 'Chưa xác nhận' : (currentGloss ? 'Ổn định' : 'Đang xác nhận')} · <strong>Tay MediaPipe:</strong> ${detectedHands} · <strong>Độ tin cậy:</strong> ${(data.confidence * 100).toFixed(1)}% · <strong>Server:</strong> ${data.latency_ms} ms · <strong>Pose mới:</strong> ${data.pose_frames_processed} frames / ${data.pose_extraction_latency_ms} ms · <strong>Yêu cầu→phản hồi:</strong> ${roundTripMs} ms · <strong>Frame mới nhất→text:</strong> ${newestFrameToTextMs} ms (${data.frames_received} frames)</p>
-        <p><strong>Chuỗi tạm thời:</strong> ${camSequence.length ? camSequence.join(' → ') : '—'}</p>
         <p class="muted">Ứng viên hiện tại: ${data.candidate_gloss || '—'} · phiếu ổn định: ${data.stability_votes}</p>
         <ol>${top3}</ol>
       `;
@@ -530,18 +584,27 @@ ui.camSegmentFinish.onclick = async () => {
     }
 
     const top1 = candidates[0];
-    const pct = (top1.confidence * 100).toFixed(1);
-    const list = candidates.map(x => `<li>${x.gloss} · ${(x.confidence * 100).toFixed(1)}%</li>`).join('');
     ui.camSegmentStatus.textContent = data.status === 'uncertain'
       ? 'Độ tin cậy thấp, hiển thị Top-5 dự đoán gần nhất:'
       : 'Kết quả nhận diện đoạn vừa quay:';
-    ui.camSegmentChoices.innerHTML = `
-      <p class="answer">${top1.gloss}</p>
-      <div class="bar-wrap"><div class="bar-fill" style="width:${Math.min(100, top1.confidence * 100)}%"></div></div>
-      <p><strong>Độ tin cậy:</strong> ${pct}% · <strong>Model:</strong> ${data.model_used || ui.camModel.value}</p>
-      <h3>Top-5 dự đoán</h3>
-      <ol>${list}</ol>
-    `;
+    const prediction = document.createElement('p');
+    prediction.className = 'answer';
+    prediction.textContent = top1.gloss;
+    const confidence = document.createElement('p');
+    confidence.textContent = `Độ tin cậy: ${(top1.confidence * 100).toFixed(1)}% · Model: ${data.model_used || ui.camModel.value}`;
+    const heading = document.createElement('h3');
+    heading.textContent = 'Chọn gloss để thêm vào câu';
+    const choices = document.createElement('div');
+    choices.className = 'row';
+    for (const candidate of candidates) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'chip';
+      button.textContent = `${candidate.gloss} · ${(candidate.confidence * 100).toFixed(1)}%`;
+      button.addEventListener('click', () => appendCamContextGloss(candidate.gloss));
+      choices.append(button);
+    }
+    ui.camSegmentChoices.append(prediction, confidence, heading, choices);
   } catch (error) {
     ui.camSegmentStatus.textContent = `Lỗi khi phân loại đoạn: ${error.message}`;
   } finally {
@@ -562,6 +625,13 @@ ui.camSentenceClear.onclick = () => {
   renderCamSentence();
 };
 
+ui.camContextClear.onclick = () => {
+  camSequence = [];
+  renderCamContext();
+  updateCamContextTranslation();
+};
+
 ui.camStopBtn.onclick = stopWebcam;
 window.addEventListener('beforeunload', stopWebcam);
 renderCamSentence();
+renderCamContext();

@@ -38,6 +38,10 @@ from train_pose_temporal_transformer import PoseTemporalTCN
 from train_pose_temporal_uniform_v4 import uniform_normalize
 from src.models.fusion.fusion import CrossModalFusionVSL
 from grammar_engine import VSLGrammarEngine
+from sentence_to_gloss import (
+    VietnameseToGlossConverter,
+    normalize_gloss_lookup_text,
+)
 from webcam_streaming import WebcamPoseSessionCache, WebcamStreamSmoother
 
 # ---------------------------------------------------------------------------
@@ -259,6 +263,15 @@ class VSLBackendService:
 
         self._holistic = None
         self.gloss_media = self._build_gloss_media_index()
+        self.gloss_lookup = {
+            normalize_gloss_lookup_text(gloss): gloss
+            for gloss in self.gloss_media
+        }
+        self._sentence_converter = VietnameseToGlossConverter(
+            self.grammar.lexicon,
+            self.gloss_media,
+            TEXT_GLOSS_ALIASES,
+        )
 
     @staticmethod
     def _create_holistic():
@@ -825,46 +838,49 @@ class VSLBackendService:
     def match_text_to_glosses(
         self, text: str
     ) -> Tuple[List[str], List[str], List[Dict[str, str]]]:
-        """Match phrases exactly, then apply explicit single-word gloss aliases."""
-        clean = re.sub(r"[^\w\s]", " ", text.lower())
-        words = [w for w in clean.split() if w]
-        matched, unmatched = [], []
-        aliases_applied = []
-        i = 0
-        max_ngram = 4
-        while i < len(words):
-            found = None
-            for n in range(min(max_ngram, len(words) - i), 0, -1):
-                cand = " ".join(words[i:i + n])
-                if cand in self.gloss_media:
-                    found = cand
-                    i += n
-                    break
-                alias = TEXT_GLOSS_ALIASES.get(cand) if n == 1 else None
-                if alias and alias in self.gloss_media:
-                    found = alias
-                    aliases_applied.append({"input": cand, "gloss": alias})
-                    i += n
-                    break
-            if found:
-                matched.append(found)
-            else:
-                unmatched.append(words[i])
-                i += 1
-        return matched, unmatched, aliases_applied
+        """Convert Vietnamese input into locally renderable glosses."""
+        converted = self._convert_text_to_gloss(text)
+        return (
+            converted["gloss_sequence"],
+            converted["unmatched_tokens"],
+            converted["aliases_applied"],
+        )
+
+    def _convert_text_to_gloss(self, text: str) -> Dict:
+        gloss_media = getattr(self, "gloss_media", {})
+        converter = getattr(self, "_sentence_converter", None)
+        if (
+            converter is None
+            or set(converter.available.values()) != set(gloss_media)
+        ):
+            lexicon = getattr(getattr(self, "grammar", None), "lexicon", {})
+            converter = VietnameseToGlossConverter(
+                lexicon,
+                gloss_media,
+                TEXT_GLOSS_ALIASES,
+            )
+            self._sentence_converter = converter
+        return converter.convert(text)
 
     def render_text_to_video(self, text: str, mode: str = "avatar") -> Dict:
         if mode not in ("video", "avatar"):
             raise ValueError(f"Unsupported Text-to-Sign mode: {mode}")
-        matched, unmatched, aliases_applied = self.match_text_to_glosses(text)
+        conversion = self._convert_text_to_gloss(text)
+        matched = conversion["gloss_sequence"]
+        unmatched = conversion["unmatched_tokens"]
+        aliases_applied = conversion["aliases_applied"]
+        applied_rules = conversion["applied_rules"]
         if not matched:
             return {
                 "status": "no_match",
                 "matched_glosses": [],
+                "gloss_sequence": [],
                 "rendered_glosses": [],
                 "missing_avatar_glosses": [],
                 "unmatched_tokens": unmatched,
+                "unrecognized_tokens": conversion["unrecognized_tokens"],
                 "aliases_applied": aliases_applied,
+                "applied_rules": applied_rules,
                 "video_url": None,
                 "mode": mode,
                 "limitation_note": (
@@ -889,10 +905,13 @@ class VSLBackendService:
                 return {
                     "status": "no_match",
                     "matched_glosses": matched,
+                    "gloss_sequence": matched,
                     "rendered_glosses": [],
                     "missing_avatar_glosses": missing_avatar_glosses,
                     "unmatched_tokens": unmatched,
+                    "unrecognized_tokens": conversion["unrecognized_tokens"],
                     "aliases_applied": aliases_applied,
+                    "applied_rules": applied_rules,
                     "video_url": None,
                     "mode": mode,
                     "limitation_note": (
@@ -944,10 +963,13 @@ class VSLBackendService:
         return {
             "status": "partial" if unmatched or missing_avatar_glosses else "ok",
             "matched_glosses": matched,
+            "gloss_sequence": matched,
             "rendered_glosses": rendered_glosses,
             "missing_avatar_glosses": missing_avatar_glosses,
             "unmatched_tokens": unmatched,
+            "unrecognized_tokens": conversion["unrecognized_tokens"],
             "aliases_applied": aliases_applied,
+            "applied_rules": applied_rules,
             "video_url": f"/static/{out_name}",
             "mode": mode,
             "limitation_note": note,
@@ -1287,6 +1309,30 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
         finally:
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
+
+    @app.route("/api/v1/translate-gloss-sequence", methods=["POST", "OPTIONS"])
+    def translate_gloss_sequence():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        data = request.get_json(silent=True) or {}
+        glosses = data.get("glosses")
+        if (
+            not isinstance(glosses, list)
+            or len(glosses) > 2048
+            or any(not isinstance(gloss, str) or len(gloss) > 128 for gloss in glosses)
+        ):
+            return jsonify({
+                "status": "error",
+                "message": "glosses phải là danh sách tối đa 2048 chuỗi hợp lệ.",
+            }), 400
+        gloss_sequence = [gloss.strip() for gloss in glosses if gloss.strip()]
+        result = svc.grammar.transform_detailed(gloss_sequence)
+        return jsonify({
+            "status": "ok",
+            "gloss_sequence": gloss_sequence,
+            "vietnamese": result["text"],
+            "applied_rules": result["applied_rules"],
+        })
 
     @app.route("/api/v1/text-to-sign", methods=["POST", "OPTIONS"])
     def text_to_sign():
