@@ -371,14 +371,14 @@ ui.camStreamBtn.onclick = () => {
       }
     }
     camFrameTimes.push(performance.now());
-    if (camBuffer.length > 32) {
+    if (camBuffer.length > 48) {
       camBuffer.shift();
       camFrameTimes.shift();
     }
   }, Math.round(1000 / camCaptureFps));
 
   const inferId = setInterval(async () => {
-    if (camBusy || camSegmentBusy || camSegmentRecording || camBuffer.length < 32) return;
+    if (camBusy || camSegmentBusy || camSegmentRecording || camBuffer.length < 24) return;
     camBusy = true;
     try {
       const base = backend(ui.url.value);

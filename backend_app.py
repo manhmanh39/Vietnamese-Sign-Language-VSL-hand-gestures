@@ -1114,7 +1114,11 @@ class VSLBackendService:
 def create_app(service: Optional[VSLBackendService] = None) -> Flask:
     app = Flask(__name__, static_folder=str(FRONTEND_DIR), static_url_path="")
     svc = service or VSLBackendService()
-    stream_smoother = WebcamStreamSmoother(confidence_threshold=CONFIDENCE_THRESHOLD)
+    stream_smoother = WebcamStreamSmoother(
+        confidence_threshold=CONFIDENCE_THRESHOLD,
+        min_votes=1,
+        release_after_misses=3,
+    )
     stream_pose_cache = (
         WebcamPoseSessionCache(
             svc._create_realtime_holistic,
