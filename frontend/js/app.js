@@ -530,28 +530,18 @@ ui.camSegmentFinish.onclick = async () => {
     }
 
     const top1 = candidates[0];
-    camSentence.push({
-      gloss: top1.gloss,
-      confidence: top1.confidence,
-    });
-    renderCamSentence();
-    ui.camSegmentStatus.textContent = `Đã tự thêm “${top1.gloss}” (${(top1.confidence * 100).toFixed(1)}%). Bấm từ khác bên dưới nếu muốn thay thế:`;
-    for (const candidate of candidates.slice(1)) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'chip';
-      button.textContent = `Đổi sang: ${candidate.gloss} · ${(candidate.confidence * 100).toFixed(1)}%`;
-      button.addEventListener('click', () => {
-        if (camSentence.length) camSentence[camSentence.length - 1] = {
-          gloss: candidate.gloss,
-          confidence: candidate.confidence,
-        };
-        renderCamSentence();
-        ui.camSegmentChoices.replaceChildren();
-        ui.camSegmentStatus.textContent = `Đã đổi sang “${candidate.gloss}”.`;
-      });
-      ui.camSegmentChoices.append(button);
-    }
+    const pct = (top1.confidence * 100).toFixed(1);
+    const list = candidates.map(x => `<li>${x.gloss} · ${(x.confidence * 100).toFixed(1)}%</li>`).join('');
+    ui.camSegmentStatus.textContent = data.status === 'uncertain'
+      ? 'Độ tin cậy thấp, hiển thị Top-5 dự đoán gần nhất:'
+      : 'Kết quả nhận diện đoạn vừa quay:';
+    ui.camSegmentChoices.innerHTML = `
+      <p class="answer">${top1.gloss}</p>
+      <div class="bar-wrap"><div class="bar-fill" style="width:${Math.min(100, top1.confidence * 100)}%"></div></div>
+      <p><strong>Độ tin cậy:</strong> ${pct}% · <strong>Model:</strong> ${data.model_used || ui.camModel.value}</p>
+      <h3>Top-5 dự đoán</h3>
+      <ol>${list}</ol>
+    `;
   } catch (error) {
     ui.camSegmentStatus.textContent = `Lỗi khi phân loại đoạn: ${error.message}`;
   } finally {

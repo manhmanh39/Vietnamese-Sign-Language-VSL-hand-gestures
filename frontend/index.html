@@ -138,27 +138,22 @@
       </div>
 
       <div class="card result">
-        <h2>Dự đoán thời gian thực</h2>
-        <div id="camOutput" aria-live="polite">
-          <p class="muted">Chưa bắt đầu nhận diện.</p>
-        </div>
-        <hr>
-        <h3>Ghép câu tự động (ít thao tác)</h3>
-        <p class="muted">Bấm <strong>Rảnh tay (Tự động)</strong> để máy tự đếm 3-2-1, quay 2.5s, tự chấm và tự ghép Top-1 vào câu liên tiếp — không cần bấm chuột lại.</p>
-        <div class="row">
-          <button id="camAutoBtn" class="primary" style="margin-top:0;width:auto;" disabled>Rảnh tay (Tự động)</button>
-          <button id="camSegmentQuick" disabled>Quay 1 ký hiệu (2.5s)</button>
+        <h2>Dự đoán từ Webcam</h2>
+        <div class="row" style="margin-top:0;margin-bottom:10px;">
+          <button id="camSegmentQuick" class="primary" style="margin-top:0;" disabled>Quay 1 ký hiệu (2.5s)</button>
+          <button id="camAutoBtn" hidden disabled>Rảnh tay</button>
           <button id="camSegmentStart" hidden disabled>Ghi một ký hiệu</button>
           <button id="camSegmentFinish" hidden disabled>Chấm điểm đoạn</button>
         </div>
-        <p id="camSegmentStatus" class="muted" aria-live="polite">Mở camera hoặc replay để bắt đầu.</p>
-        <div id="camSegmentChoices" class="row" aria-live="polite"></div>
-        <p id="camSentence" class="answer" aria-live="polite">Chưa có gloss</p>
-        <div class="row">
-          <button id="camSentenceUndo" disabled>Hoàn tác</button>
-          <button id="camSentenceClear" disabled>Xóa câu</button>
+        <p id="camSegmentStatus" class="muted" aria-live="polite">Mở webcam để bấm quay 1 ký hiệu (đếm 3-2-1 rồi tự đoán Top-5).</p>
+        <div id="camSegmentChoices" aria-live="polite"></div>
+        <hr>
+        <div id="camOutput" aria-live="polite">
+          <p class="muted">Chưa bắt đầu nhận diện.</p>
         </div>
-        <p class="muted">Chuỗi này là các gloss đã chọn, chưa phải câu tiếng Việt được dịch/ngữ pháp hóa.</p>
+        <p id="camSentence" hidden></p>
+        <button id="camSentenceUndo" hidden disabled></button>
+        <button id="camSentenceClear" hidden disabled></button>
       </div>
     </section>
 
