@@ -1227,11 +1227,13 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
     @app.route("/api/v1/labels", methods=["GET"])
     def labels():
         all_labels = sorted(svc.class_to_idx.keys())
+        t2v_labels = sorted(svc.gloss_media.keys())
         return jsonify({
             "status": "ok",
             "count": len(all_labels),
             "labels": all_labels,
-            "t2v_available_count": len(svc.gloss_media),
+            "t2v_available_count": len(t2v_labels),
+            "t2v_labels": t2v_labels,
         })
 
     def _extract_upload_bytes() -> bytes:

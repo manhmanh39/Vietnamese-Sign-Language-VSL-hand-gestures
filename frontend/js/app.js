@@ -84,8 +84,54 @@ function stopWebcam() {
   ui.camSegmentStatus.textContent = 'Mở camera hoặc replay để bắt đầu.';
 }
 
+let currentTab = 'v2t';
+let recognitionLabels = [];
+let t2vLabels = [];
+
+function renderLabels() {
+  if (!ui.labels) return;
+  const q = (ui.labelSearch?.value || '').trim().toLowerCase();
+  const isT2V = currentTab === 't2v';
+  const source = isT2V ? t2vLabels : recognitionLabels;
+  if (ui.labelsSummary) {
+    ui.labelsSummary.textContent = isT2V
+      ? `Hướng dẫn & ${t2vLabels.length} ký hiệu có Video / Avatar (Tab 2 · bấm từ để điền)`
+      : `Hướng dẫn & ${recognitionLabels.length} ký hiệu nhận diện (Tab ${currentTab === 'v2t' ? '1' : '3'})`;
+  }
+  const filtered = q ? source.filter(w => w.toLowerCase().includes(q)) : source;
+  if (!source.length) {
+    ui.labels.textContent = isT2V ? 'Chưa có dữ liệu Text-to-Video.' : 'Đang tải danh sách nhãn...';
+    return;
+  }
+  if (!filtered.length) {
+    ui.labels.textContent = `Không tìm thấy ký hiệu khớp "${q}".`;
+    return;
+  }
+  if (isT2V) {
+    ui.labels.replaceChildren();
+    const wrap = document.createElement('div');
+    wrap.className = 'row';
+    wrap.style.marginTop = '4px';
+    for (const word of filtered) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chip';
+      btn.textContent = word;
+      btn.onclick = () => {
+        ui.t2vText.value = word;
+        ui.t2vText.focus();
+      };
+      wrap.append(btn);
+    }
+    ui.labels.append(wrap);
+  } else {
+    ui.labels.textContent = `${filtered.length}/${source.length} ký hiệu: ` + filtered.join(' · ');
+  }
+}
+
 // Tabs
 function switchTab(active) {
+  currentTab = active;
   if (active !== 'cam' && (camStream || camReplayUrl || camTimer)) stopWebcam();
   const map = { v2t: [ui.tabV2T, ui.panelV2T], t2v: [ui.tabT2V, ui.panelT2V], cam: [ui.tabCam, ui.panelCam] };
   for (const [k, [btn, panel]] of Object.entries(map)) {
@@ -93,10 +139,12 @@ function switchTab(active) {
     btn.setAttribute('aria-pressed', String(on));
     panel.hidden = !on;
   }
+  renderLabels();
 }
 ui.tabV2T.onclick = () => switchTab('v2t');
 ui.tabT2V.onclick = () => switchTab('t2v');
 ui.tabCam.onclick = () => switchTab('cam');
+if (ui.labelSearch) ui.labelSearch.oninput = renderLabels;
 
 // Health & Labels
 async function loadMeta() {
@@ -106,7 +154,9 @@ async function loadMeta() {
     ui.connection.textContent = `Kết nối OK · ${h.gpu_name} (${h.device}) · Models: ${h.loaded_models.join(', ')} · T2V glosses: ${h.t2v_gloss_count}`;
     ui.healthBadge.textContent = `${h.num_classes} Glosses · ${h.gpu_name}`;
     const lbl = await request(base, 'labels');
-    ui.labels.textContent = `${lbl.count} ký hiệu: ` + lbl.labels.join(' · ');
+    recognitionLabels = Array.isArray(lbl.labels) ? lbl.labels : [];
+    t2vLabels = Array.isArray(lbl.t2v_labels) ? lbl.t2v_labels : [];
+    renderLabels();
   } catch (e) {
     ui.connection.textContent = e.message;
   }

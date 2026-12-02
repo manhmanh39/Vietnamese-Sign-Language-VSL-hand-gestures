@@ -163,9 +163,10 @@
     </section>
 
     <details>
-      <summary>Hướng dẫn sử dụng & Danh sách 420 ký hiệu hỗ trợ</summary>
-      <p class="muted">1) Video-to-Text: tải tệp MP4/WebM và chọn RGB hoặc Fusion. 2) Text-to-Video: nhập từ/cụm từ tiếng Việt khớp với bộ 420 gloss VieSign-10K. 3) Webcam: mở camera hoặc chọn video replay MP4/WebM; cả hai gửi cửa sổ 32 frame lên GPU.</p>
-      <p id="labels" class="muted">Đang tải danh sách nhãn...</p>
+      <summary id="labelsSummary">Hướng dẫn sử dụng &amp; Danh sách ký hiệu hỗ trợ</summary>
+      <p class="muted">1) Video-to-Text: tải MP4/WebM (420 lớp). 2) Text-to-Video: chỉ dùng các từ có clip trong dataset (320 từ — bấm trực tiếp vào từ bên dưới để điền). 3) Webcam: mở webcam, chọn Rảnh tay (Tự động) hoặc Quay 1 ký hiệu (2.5s).</p>
+      <input id="labelSearch" type="text" placeholder="Tìm nhanh ký hiệu..." style="margin:8px 0;">
+      <div id="labels" class="muted">Đang tải danh sách nhãn...</div>
     </details>
 
     <details>
