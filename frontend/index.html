@@ -83,10 +83,10 @@
 
         <label for="t2vMode">Chế độ hiển thị</label>
         <select id="t2vMode">
-          <option value="avatar" selected>Avatar 2D chuyển động từ keypoint</option>
-          <option value="video">Video mẫu người ký hiệu từ dataset</option>
+          <option value="video" selected>Video mẫu người ký hiệu từ dataset</option>
+          <option value="avatar">Avatar 2D chuyển động từ keypoint</option>
         </select>
-        <p class="muted">Cả câu được chuyển thành chuỗi gloss theo các luật ngôn ngữ hiện có; từ chưa có video sẽ được báo riêng. Avatar dùng chuyển động đã ghi hình, không tự sinh động tác mới.</p>
+        <p class="muted">Video mẫu là chế độ mặc định và dùng được với gloss có clip trong manifest. Avatar chỉ dùng được khi gloss có keypoint; từ chưa có clip sẽ được báo riêng.</p>
 
         <div class="row chips" id="t2vChips">
           <span class="muted">Gợi ý nhanh:</span>

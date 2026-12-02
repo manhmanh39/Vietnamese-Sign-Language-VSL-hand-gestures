@@ -278,6 +278,22 @@ class TestVSLFullStack(unittest.TestCase):
         )
         self.assertTrue(passed, f"Unsupported input was not handled: {data}")
 
+    def test_text_to_sign_reports_known_gloss_without_video(self):
+        response = self.client.post(
+            "/api/v1/text-to-sign",
+            data=json.dumps({"text": "anh trai", "mode": "video"}),
+            content_type="application/json",
+        )
+        data = response.get_json()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(data["status"], "no_match")
+        self.assertEqual(data["matched_glosses"], [])
+        self.assertEqual(data["unmatched_tokens"], ["anh trai"])
+        self.assertEqual(data["unrecognized_tokens"], [])
+        self.assertIn("gloss có video", data["limitation_note"])
+        homepage = self.client.get("/").get_data(as_text=True)
+        self.assertIn('<option value="video" selected>', homepage)
+
     def test_text_to_sign_clip_failure_returns_partial(self):
         with patch("backend_app.subprocess.run", side_effect=RuntimeError("ffmpeg failed")):
             response = self.client.post(

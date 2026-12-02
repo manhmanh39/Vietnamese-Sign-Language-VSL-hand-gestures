@@ -901,8 +901,9 @@ class VSLBackendService:
                 "video_url": None,
                 "mode": mode,
                 "limitation_note": (
-                    "Không có từ/cụm từ nào trong câu khớp với 420 gloss hiện có trong VieSign-10K. "
-                    "Avatar dùng keypoint ký hiệu đã ghi hình, không tự sinh ký hiệu mới."
+                    f"Không có từ/cụm từ nào khớp với {len(self.gloss_media)} gloss có video "
+                    "trong manifest Text-to-Sign hiện tại. Từ/cụm chưa có clip được liệt kê "
+                    "trong unmatched_tokens."
                 ),
             }
 
@@ -957,7 +958,7 @@ class VSLBackendService:
         notes = []
         if unmatched:
             notes.append(
-                f"Chưa có gloss cho từ: {', '.join(unmatched)}."
+                f"Chưa có gloss/video trong manifest cho từ/cụm: {', '.join(unmatched)}."
             )
         if aliases_applied:
             notes.append(
