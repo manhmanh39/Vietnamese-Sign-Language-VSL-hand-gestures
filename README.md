@@ -59,7 +59,7 @@ Start the server:
 python backend_app.py --host 127.0.0.1 --port 8000
 ```
 
-Open <http://127.0.0.1:8000> and use the **Video to Text**, **Text to Sign**, and **Webcam** tabs. For command-line checks in a second terminal:
+Open <http://127.0.0.1:8000> and use the **Video to Text**, **Text to Sign**, and **Webcam / Video Replay** tabs. The webcam panel accepts a local MP4/WebM replay file, so streaming inference can be tried without a physical webcam. For command-line checks in a second terminal:
 
 ```bash
 # 1. Video-to-Text (replace clip.mp4 with an isolated-sign clip)
@@ -71,7 +71,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/text-to-sign \
   -H 'Content-Type: application/json' \
   -d '{"text":"tự tin","mode":"video"}'
 
-# 3. Webcam is browser-only: open the Webcam tab and grant camera permission.
+# 3. Webcam/replay: open the Webcam tab, grant camera permission, or choose a local MP4/WebM replay file.
 ```
 
 Use `"mode":"avatar"` for skeleton rendering; it also needs the locally generated pose files. The service explicitly returns `no_match` when a requested term has no locally available clip.
@@ -89,5 +89,5 @@ Docker builds receive the LFS-resolved checkpoint files only when the repository
 
 - Recognition is limited to the checkpoint's 420 isolated-sign classes.
 - Text-to-Sign concatenates real clips; it is not a generative avatar or sentence-level signing model.
-- Webcam behavior has not been benchmarked on every browser/camera combination.
+- Webcam and replay behavior have not been benchmarked on every browser/camera combination.
 - No credentials, datasets, local environments, caches, or generated demo videos are part of this release.

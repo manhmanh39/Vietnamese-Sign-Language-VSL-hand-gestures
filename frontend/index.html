@@ -109,13 +109,15 @@
     <!-- PANEL 3: WEBCAM REALTIME -->
     <section id="panelCam" class="grid" hidden>
       <div class="card">
-        <h2>Camera trực tiếp</h2>
+        <h2>Camera trực tiếp hoặc Video Replay</h2>
         <div class="cam-box">
           <video id="camVideo" autoplay playsinline muted></video>
           <canvas id="camCanvas" width="224" height="224" hidden></canvas>
         </div>
         <div class="row">
           <button id="camStart">Mở Webcam</button>
+          <button id="camReplayChoose">Chọn video replay</button>
+          <input type="file" id="camReplayFile" accept="video/mp4,video/webm,.mp4,.webm" hidden>
           <button id="camStreamBtn" disabled>Bắt đầu nhận diện Real-time</button>
           <button id="camStopBtn" hidden>Dừng</button>
         </div>
@@ -125,7 +127,7 @@
           <option value="spatial_dg">RGB + 2-seed uniform Pose TCN</option>
           <option value="fusion">Legacy cross-modal fusion</option>
         </select>
-        <p id="camStatus" class="muted" style="margin-top:10px;">Bấm "Mở Webcam" để cấp quyền camera từ trình duyệt.</p>
+        <p id="camStatus" class="muted" style="margin-top:10px;">Mở webcam hoặc chọn video replay MP4/WebM để thử streaming inference.</p>
       </div>
 
       <div class="card result">
@@ -138,7 +140,7 @@
 
     <details>
       <summary>Hướng dẫn sử dụng & Danh sách 420 ký hiệu hỗ trợ</summary>
-      <p class="muted">1) Video-to-Text: tải tệp MP4/WebM và chọn RGB hoặc Fusion. 2) Text-to-Video: nhập từ/cụm từ tiếng Việt khớp với bộ 420 gloss VieSign-10K. 3) Webcam: mở camera trình duyệt và bật nhận diện liên tục (gửi chuỗi 16 frame lên GPU).</p>
+      <p class="muted">1) Video-to-Text: tải tệp MP4/WebM và chọn RGB hoặc Fusion. 2) Text-to-Video: nhập từ/cụm từ tiếng Việt khớp với bộ 420 gloss VieSign-10K. 3) Webcam: mở camera hoặc chọn video replay MP4/WebM; cả hai gửi cửa sổ 32 frame lên GPU.</p>
       <p id="labels" class="muted">Đang tải danh sách nhãn...</p>
     </details>
 

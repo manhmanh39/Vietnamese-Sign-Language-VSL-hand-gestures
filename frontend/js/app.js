@@ -12,6 +12,7 @@ let camFrameTimes = [];
 let camBusy = false;
 let camSequence = [];
 let camSessionId = null;
+let camReplayUrl = null;
 
 function stopWebcam() {
   if (camSessionId) {
@@ -29,6 +30,13 @@ function stopWebcam() {
     for (const track of camStream.getTracks()) track.stop();
     camStream = null;
   }
+  if (camReplayUrl) {
+    URL.revokeObjectURL(camReplayUrl);
+    camReplayUrl = null;
+  }
+  ui.camVideo.pause();
+  ui.camVideo.removeAttribute('src');
+  ui.camVideo.load();
   ui.camVideo.srcObject = null;
   ui.camStart.disabled = false;
   ui.camStreamBtn.disabled = true;
@@ -39,7 +47,7 @@ function stopWebcam() {
 
 // Tabs
 function switchTab(active) {
-  if (active !== 'cam' && camStream) stopWebcam();
+  if (active !== 'cam' && (camStream || camReplayUrl || camTimer)) stopWebcam();
   const map = { v2t: [ui.tabV2T, ui.panelV2T], t2v: [ui.tabT2V, ui.panelT2V], cam: [ui.tabCam, ui.panelCam] };
   for (const [k, [btn, panel]] of Object.entries(map)) {
     const on = k === active;
@@ -163,7 +171,7 @@ ui.t2vBtn.onclick = async () => {
 
 // Panel 3: Real-time Webcam
 ui.camStart.onclick = async () => {
-  if (camStream) return;
+  if (camStream || camReplayUrl) return;
   try {
     camStream = await navigator.mediaDevices.getUserMedia({ video: { width: 480, height: 360 }, audio: false });
     ui.camVideo.srcObject = camStream;
@@ -175,15 +183,36 @@ ui.camStart.onclick = async () => {
   }
 };
 
+ui.camReplayChoose.onclick = () => ui.camReplayFile.click();
+ui.camReplayFile.onchange = () => {
+  const file = ui.camReplayFile.files[0];
+  if (!file || !file.size) return;
+  if (camStream || camReplayUrl || camTimer) stopWebcam();
+  camReplayUrl = URL.createObjectURL(file);
+  ui.camVideo.src = camReplayUrl;
+  ui.camVideo.loop = false;
+  ui.camVideo.muted = true;
+  ui.camVideo.onloadedmetadata = () => {
+    ui.camStart.disabled = true;
+    ui.camStreamBtn.disabled = false;
+    ui.camStatus.textContent = `Video replay đã sẵn sàng: ${file.name}. Bấm "Bắt đầu nhận diện Real-time".`;
+  };
+  ui.camVideo.onended = () => {
+    if (camTimer) stopWebcam();
+  };
+  ui.camVideo.play().catch(() => {});
+};
+
 ui.camStreamBtn.onclick = () => {
-  if (!camStream) return;
+  if (!camStream && !camReplayUrl) return;
+  ui.camVideo.play().catch(() => {});
   const ctx = ui.camCanvas.getContext('2d');
   camBuffer = [];
   camFrameTimes = [];
   camSequence = [];
   ui.camStreamBtn.hidden = true;
   ui.camStopBtn.hidden = false;
-  ui.camStatus.textContent = 'Đang tạo cửa sổ trượt 32 frame; cần vài giây để khởi động...';
+  ui.camStatus.textContent = `${camReplayUrl ? 'Đang replay video' : 'Đang đọc webcam'} với cửa sổ trượt 32 frame; cần vài giây để khởi động...`;
   const captureWidth = ui.camVideo.videoWidth || 480;
   const captureHeight = ui.camVideo.videoHeight || 360;
   ui.camCanvas.width = captureWidth;
