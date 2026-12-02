@@ -42,8 +42,14 @@ button, summary { cursor: pointer; font-weight: 600; }
 button:disabled { opacity: .55; cursor: default; }
 .primary { background: var(--teal); color: #fff; width: 100%; border: 0; margin-top: 16px; padding: 11px; }
 #stage, .cam-box {
+  position: relative;
   aspect-ratio: 16/9; background: #eaf2eb; border: 1px dashed #9ab6a7;
   border-radius: 12px; overflow: hidden; display: grid; place-items: center;
+}
+.cam-guide {
+  position: absolute; height: 92%; aspect-ratio: 1/1;
+  border: 2px dashed rgba(255, 255, 255, 0.55); border-radius: 10px;
+  pointer-events: none; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.14);
 }
 #stage.drag { outline: 3px solid var(--teal); }
 #empty { display: grid; place-items: center; gap: 4px; text-align: center; padding: 12px; }

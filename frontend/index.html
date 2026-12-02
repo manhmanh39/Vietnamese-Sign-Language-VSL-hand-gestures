@@ -115,20 +115,21 @@
         <h2>Camera trực tiếp hoặc Video Replay</h2>
         <div class="cam-box">
           <video id="camVideo" autoplay playsinline muted></video>
+          <div class="cam-guide" aria-hidden="true"></div>
           <canvas id="camCanvas" width="224" height="224" hidden></canvas>
         </div>
         <div class="row">
-          <button id="camStart">Mở Webcam</button>
+          <button id="camStart">Mở Webcam &amp; Bắt đầu</button>
           <button id="camReplayChoose">Chọn video replay</button>
           <input type="file" id="camReplayFile" accept="video/mp4,video/webm,.mp4,.webm" hidden>
-          <button id="camStreamBtn" disabled>Bắt đầu nhận diện Real-time</button>
+          <button id="camStreamBtn" hidden disabled>Bắt đầu</button>
           <button id="camStopBtn" hidden>Dừng</button>
         </div>
         <label class="inline-option"><input id="camMirror" type="checkbox"> Lật gương hình gửi vào model</label>
         <label for="camModel">Mô hình real-time</label>
         <select id="camModel">
-          <option value="tuned_fusion" selected>Ensemble tuned trên validation</option>
-          <option value="pose">2-seed Pose TCN</option>
+          <option value="pose" selected>2-seed Pose TCN (Khuyên dùng cho Webcam)</option>
+          <option value="tuned_fusion">Ensemble tuned trên validation</option>
           <option value="rgb">RGB temporal baseline</option>
           <option value="spatial_dg">RGB + 2-seed uniform Pose TCN</option>
           <option value="fusion">Legacy cross-modal fusion</option>
@@ -142,11 +143,13 @@
           <p class="muted">Chưa bắt đầu nhận diện.</p>
         </div>
         <hr>
-        <h3>Ghép câu bằng ký hiệu rời</h3>
-        <p class="muted">Mỗi lần ghi một ký hiệu riêng, sau đó chọn một trong 5 dự đoán. Cách này dễ kiểm soát hơn cửa sổ trượt nhưng chưa phải nhận diện ngôn ngữ ký hiệu liên tục.</p>
+        <h3>Ghép câu tự động (ít thao tác)</h3>
+        <p class="muted">Bấm <strong>Rảnh tay (Tự động)</strong> để máy tự đếm 3-2-1, quay 2.5s, tự chấm và tự ghép Top-1 vào câu liên tiếp — không cần bấm chuột lại.</p>
         <div class="row">
-          <button id="camSegmentStart" disabled>Ghi một ký hiệu</button>
-          <button id="camSegmentFinish" disabled>Chấm điểm đoạn</button>
+          <button id="camAutoBtn" class="primary" style="margin-top:0;width:auto;" disabled>Rảnh tay (Tự động)</button>
+          <button id="camSegmentQuick" disabled>Quay 1 ký hiệu (2.5s)</button>
+          <button id="camSegmentStart" hidden disabled>Ghi một ký hiệu</button>
+          <button id="camSegmentFinish" hidden disabled>Chấm điểm đoạn</button>
         </div>
         <p id="camSegmentStatus" class="muted" aria-live="polite">Mở camera hoặc replay để bắt đầu.</p>
         <div id="camSegmentChoices" class="row" aria-live="polite"></div>

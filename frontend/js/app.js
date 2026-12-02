@@ -30,6 +30,7 @@ let camSentence = [];
 let camCaptureFps = 20;
 let camPoseFrameStride = 4;
 let camSegmentMaxFrames = 240;
+let camAutoLoop = false;
 
 function renderCamSentence() {
   ui.camSentence.textContent = camSentence.length
@@ -69,8 +70,14 @@ function stopWebcam() {
   ui.camStopBtn.hidden = true;
   camSegmentRecording = false;
   camSegmentBusy = false;
+  camAutoLoop = false;
   camSegmentFrames = [];
   ui.camSegmentStart.disabled = true;
+  if (ui.camSegmentQuick) ui.camSegmentQuick.disabled = true;
+  if (ui.camAutoBtn) {
+    ui.camAutoBtn.disabled = true;
+    ui.camAutoBtn.textContent = 'Rảnh tay (Tự động)';
+  }
   ui.camSegmentFinish.disabled = true;
   ui.camSegmentChoices.replaceChildren();
   ui.camStatus.textContent = 'Đã dừng webcam.';
@@ -236,7 +243,8 @@ ui.camStart.onclick = async () => {
     const dimensions = settings.width && settings.height
       ? `${settings.width}×${settings.height}`
       : 'độ phân giải camera';
-    ui.camStatus.textContent = `Webcam ${dimensions} · ${camCaptureFps.toFixed(0)} fps đã sẵn sàng. Bấm "Bắt đầu nhận diện Real-time".`;
+    ui.camStatus.textContent = `Webcam ${dimensions} · ${camCaptureFps.toFixed(0)} fps đã sẵn sàng.`;
+    ui.camStreamBtn.click();
   } catch (e) {
     ui.camStatus.textContent = 'Không mở được webcam trình duyệt: ' + e.message;
   }
@@ -261,7 +269,8 @@ ui.camReplayFile.onchange = () => {
   ui.camVideo.onloadedmetadata = () => {
     ui.camStart.disabled = true;
     ui.camStreamBtn.disabled = false;
-    ui.camStatus.textContent = `Video replay đã sẵn sàng: ${file.name}. Bấm "Bắt đầu nhận diện Real-time".`;
+    ui.camStatus.textContent = `Video replay: ${file.name}.`;
+    ui.camStreamBtn.click();
   };
   ui.camVideo.onended = () => {
     if (camTimer) stopWebcam();
@@ -279,8 +288,10 @@ ui.camStreamBtn.onclick = () => {
   ui.camStreamBtn.hidden = true;
   ui.camStopBtn.hidden = false;
   ui.camSegmentStart.disabled = false;
+  if (ui.camSegmentQuick) ui.camSegmentQuick.disabled = false;
+  if (ui.camAutoBtn) ui.camAutoBtn.disabled = false;
   ui.camSegmentFinish.disabled = true;
-  ui.camSegmentStatus.textContent = 'Bấm “Ghi một ký hiệu”, diễn xong rồi bấm “Chấm điểm đoạn”.';
+  ui.camSegmentStatus.textContent = 'Sẵn sàng! Bấm "Rảnh tay (Tự động)" hoặc "Quay 1 ký hiệu (2.5s)".';
   ui.camStatus.textContent = `${camReplayUrl ? 'Đang replay video' : 'Đang đọc webcam'} với cửa sổ trượt 32 frame; cần vài giây để khởi động...`;
   const captureWidth = ui.camVideo.videoWidth || 480;
   const captureHeight = ui.camVideo.videoHeight || 360;
@@ -361,11 +372,59 @@ ui.camStreamBtn.onclick = () => {
   camTimer = { captureId, inferId };
 };
 
+async function runOneQuickSegment() {
+  if (!camTimer || camSegmentRecording || camSegmentBusy) return;
+  ui.camSegmentQuick.disabled = true;
+  ui.camSegmentStart.disabled = true;
+  ui.camSegmentChoices.replaceChildren();
+  for (const sec of [3, 2, 1]) {
+    if (!camTimer) return;
+    ui.camSegmentStatus.textContent = `Chuẩn bị vào khung hình... ${sec}`;
+    await new Promise(r => setTimeout(r, 700));
+  }
+  if (!camTimer) return;
+  camSegmentFrames = [];
+  camSegmentRecording = true;
+  ui.camSegmentFinish.disabled = false;
+  ui.camSegmentStatus.textContent = '● ĐANG QUAY (2.5 giây) — thực hiện ký hiệu ngay!';
+  await new Promise(r => setTimeout(r, 2500));
+  if (camSegmentRecording && !camSegmentBusy) {
+    await ui.camSegmentFinish.onclick();
+  }
+}
+
+if (ui.camSegmentQuick) {
+  ui.camSegmentQuick.onclick = () => runOneQuickSegment();
+}
+
+if (ui.camAutoBtn) {
+  ui.camAutoBtn.onclick = async () => {
+    if (!camTimer) return;
+    if (camAutoLoop) {
+      camAutoLoop = false;
+      ui.camAutoBtn.textContent = 'Rảnh tay (Tự động)';
+      ui.camSegmentStatus.textContent = 'Đã tắt chế độ rảnh tay.';
+      return;
+    }
+    camAutoLoop = true;
+    ui.camAutoBtn.textContent = 'Tắt Rảnh tay';
+    while (camAutoLoop && camTimer) {
+      await runOneQuickSegment();
+      if (!camAutoLoop || !camTimer) break;
+      ui.camSegmentStatus.textContent += ' (Chuẩn bị ký hiệu tiếp theo...)';
+      await new Promise(r => setTimeout(r, 1500));
+    }
+    camAutoLoop = false;
+    if (ui.camAutoBtn) ui.camAutoBtn.textContent = 'Rảnh tay (Tự động)';
+  };
+}
+
 ui.camSegmentStart.onclick = () => {
   if (!camTimer || camSegmentRecording || camSegmentBusy) return;
   camSegmentFrames = [];
   camSegmentRecording = true;
   ui.camSegmentStart.disabled = true;
+  if (ui.camSegmentQuick) ui.camSegmentQuick.disabled = true;
   ui.camSegmentFinish.disabled = false;
   ui.camSegmentChoices.replaceChildren();
   ui.camSegmentStatus.textContent = 'Đang ghi một ký hiệu (tối đa 12 giây). Diễn xong rồi bấm “Chấm điểm đoạn”.';
@@ -420,22 +479,26 @@ ui.camSegmentFinish.onclick = async () => {
       return;
     }
 
-    ui.camSegmentStatus.textContent = data.status === 'uncertain'
-      ? 'Model chưa chắc chắn. Chọn đúng gloss trong Top-5 nếu có; nếu không, ghi lại.'
-      : 'Chọn gloss phù hợp trong Top-5 để thêm vào câu:';
-    for (const candidate of candidates) {
+    const top1 = candidates[0];
+    camSentence.push({
+      gloss: top1.gloss,
+      confidence: top1.confidence,
+    });
+    renderCamSentence();
+    ui.camSegmentStatus.textContent = `Đã tự thêm “${top1.gloss}” (${(top1.confidence * 100).toFixed(1)}%). Bấm từ khác bên dưới nếu muốn thay thế:`;
+    for (const candidate of candidates.slice(1)) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'chip';
-      button.textContent = `${candidate.gloss} · ${(candidate.confidence * 100).toFixed(1)}%`;
+      button.textContent = `Đổi sang: ${candidate.gloss} · ${(candidate.confidence * 100).toFixed(1)}%`;
       button.addEventListener('click', () => {
-        camSentence.push({
+        if (camSentence.length) camSentence[camSentence.length - 1] = {
           gloss: candidate.gloss,
           confidence: candidate.confidence,
-        });
+        };
         renderCamSentence();
         ui.camSegmentChoices.replaceChildren();
-        ui.camSegmentStatus.textContent = `Đã thêm “${candidate.gloss}”. Ghi ký hiệu tiếp theo.`;
+        ui.camSegmentStatus.textContent = `Đã đổi sang “${candidate.gloss}”.`;
       });
       ui.camSegmentChoices.append(button);
     }
@@ -445,6 +508,7 @@ ui.camSegmentFinish.onclick = async () => {
     camSegmentBusy = false;
     camSegmentFrames = [];
     ui.camSegmentStart.disabled = !camTimer;
+    if (ui.camSegmentQuick) ui.camSegmentQuick.disabled = !camTimer;
   }
 };
 

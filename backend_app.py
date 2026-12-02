@@ -271,6 +271,79 @@ class VSLBackendService:
             min_tracking_confidence=0.5,
         )
 
+    @staticmethod
+    def _create_realtime_holistic():
+        return mp.solutions.holistic.Holistic(
+            static_image_mode=False,
+            model_complexity=1,
+            enable_segmentation=False,
+            refine_face_landmarks=False,
+            min_detection_confidence=0.45,
+            min_tracking_confidence=0.45,
+        )
+
+    @staticmethod
+    def _interpolate_missing_keypoints(kp: np.ndarray, max_gap: int = 4) -> np.ndarray:
+        """Linearly interpolates short missing-landmark dropouts to prevent velocity spikes."""
+        kp = np.asarray(kp, dtype=np.float32).copy()
+        if kp.ndim != 3 or kp.shape[0] < 3:
+            return kp
+        num_frames, num_joints, _ = kp.shape
+        valid_mask = (kp[:, :, 2] > 0.1) | (np.abs(kp[:, :, 0]) > 1e-6) | (np.abs(kp[:, :, 1]) > 1e-6)
+        for j in range(num_joints):
+            v = valid_mask[:, j]
+            if np.all(v) or not np.any(v):
+                continue
+            valid_idx = np.where(v)[0]
+            for a, b in zip(valid_idx[:-1], valid_idx[1:]):
+                gap = b - a - 1
+                if 0 < gap <= max_gap:
+                    for k in range(1, gap + 1):
+                        alpha = k / (gap + 1)
+                        kp[a + k, j, :2] = (1.0 - alpha) * kp[a, j, :2] + alpha * kp[b, j, :2]
+                        kp[a + k, j, 2] = (1.0 - alpha) * kp[a, j, 2] + alpha * kp[b, j, 2]
+        return kp
+
+    @staticmethod
+    def _trim_active_signing_segment(
+        frames_rgb: np.ndarray,
+        pose_keypoints: Optional[np.ndarray] = None,
+        min_frames: int = 10,
+    ) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+        """Trims leading/trailing idle frames using hand presence & wrist motion."""
+        total = len(frames_rgb)
+        if pose_keypoints is None or len(pose_keypoints) == 0 or total <= min_frames:
+            return frames_rgb, pose_keypoints
+        kp = np.asarray(pose_keypoints, dtype=np.float32)
+        n_kp = len(kp)
+        hands = kp[:, 33:75]
+        hand_present = np.any((hands[:, :, 2] > 0.1) | (np.abs(hands[:, :, :2]) > 1e-6).any(axis=-1), axis=1)
+        if not np.any(hand_present):
+            return frames_rgb, kp
+        wrists = kp[:, [15, 16], :2]
+        motion = np.zeros(n_kp, dtype=np.float32)
+        if n_kp > 1:
+            motion[1:] = np.linalg.norm(wrists[1:] - wrists[:-1], axis=-1).mean(axis=-1)
+        active = hand_present & (motion >= 0.004)
+        active_idx = np.where(active)[0]
+        if len(active_idx) == 0:
+            active_idx = np.where(hand_present)[0]
+        kp_start = max(0, int(active_idx[0]) - 1)
+        kp_end = min(n_kp, int(active_idx[-1]) + 2)
+        if n_kp == total:
+            if kp_end - kp_start < min_frames:
+                center = (kp_start + kp_end) // 2
+                kp_start = max(0, center - min_frames // 2)
+                kp_end = min(total, kp_start + min_frames)
+                kp_start = max(0, kp_end - min_frames)
+            return frames_rgb[kp_start:kp_end], kp[kp_start:kp_end]
+        # When pose_keypoints is strided relative to frames_rgb, map indices proportionally
+        f_start = max(0, int(round(kp_start * total / n_kp)))
+        f_end = min(total, int(round(kp_end * total / n_kp)))
+        if f_end - f_start < min_frames:
+            return frames_rgb, kp
+        return frames_rgb[f_start:f_end], kp[kp_start:kp_end]
+
     @property
     def holistic(self):
         if self._holistic is None:
@@ -1044,7 +1117,7 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
     stream_smoother = WebcamStreamSmoother(confidence_threshold=CONFIDENCE_THRESHOLD)
     stream_pose_cache = (
         WebcamPoseSessionCache(
-            svc._create_holistic,
+            svc._create_realtime_holistic,
             svc._extract_keypoints,
             svc._close_holistic_tracker,
         )
@@ -1391,6 +1464,10 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
                 pose_keypoints, pose_frames_processed = stream_pose_cache.update(
                     session_id,
                     sample_webcam_pose_frames(frames_rgb, pose_frame_stride),
+                )
+                pose_keypoints = svc._interpolate_missing_keypoints(pose_keypoints, max_gap=4)
+                frames_rgb, pose_keypoints = svc._trim_active_signing_segment(
+                    frames_rgb, pose_keypoints, min_frames=10
                 )
                 pose_extraction_ms = (time.perf_counter() - pose_started) * 1000.0
             route_started = time.perf_counter()
