@@ -1,0 +1,49 @@
+# Experimental protocol
+
+Evaluation is held-out only: `data/processed/islr_manifest.csv` has 2,962 train, 893 validation, and 920 test rows. The non-null signer sets are disjoint (22 / 9 / 8 signers respectively). Checkpoint selection must use validation only; `scripts/evaluate.py --split test` is for final reporting.
+
+## Current reproduced result
+
+The evaluation CLI was run in `.venv` with Python 3.10.12, PyTorch 2.6.0+cu124, CUDA 12.4, and an NVIDIA RTX 3060. The final split contains 920 clips; confidence intervals use 1,000 seeded bootstrap resamples.
+
+| Test modality | Top-1 (95% bootstrap CI) | Top-5 | Macro-F1 | Weighted-F1 |
+| --- | ---: | ---: | ---: | ---: |
+| RGB | 13.15% (10.98–15.43%) | 20.65% | 0.1265 | 0.1121 |
+| Skeleton ST-GCN | 29.13% (26.30–32.17%) | 47.50% | 0.2478 | 0.2552 |
+| Pose TCN | 33.26% (30.54–36.41%) | 56.09% | 0.2845 | 0.3010 |
+| Learned RGB/skeleton fusion checkpoint | 15.76% (13.37–18.04%) | 24.02% | 0.1506 | 0.1350 |
+| Validation-tuned probability fusion | 36.96% (34.02–40.11%) | 57.61% | 0.3225 | 0.3376 |
+
+The validation search selected `(RGB, skeleton, pose TCN) = (0.6, 0.2, 0.2)` from a 0.1-step simplex: validation top-1 49.94%, top-5 69.43%, macro-F1 0.4347. Test performance was then measured with these fixed weights. The test confidence intervals for tuned fusion and pose TCN overlap, so the 3.70-point difference is not evidence by itself of a statistically significant improvement. The learned fusion checkpoint underperformed each standalone pose model and remains a negative result.
+
+Baselines on the same test split: uniform random expected top-1 is 0.24% and top-5 1.19%; predicting the most frequent training class (class 340) gives 0.87% top-1. The split audit and preprocessing/provenance audit both pass. The latter confirms exact RGB evaluation/webcam tensor parity and validation-only fusion provenance. Scale invariance holds to numerical tolerance for landmarks with confidence >=0.3; low-confidence/missing joints are less stable due to normalization floors, and the checkpoint preprocessing has intentionally not been changed.
+
+The pose-TCN error summary found 614/920 errors. Its error rate was 66.70% for clips longer than 32 frames; confidence buckets were 82.44% error below 0.3, 60.47% from 0.3–0.6, and 23.17% above 0.6. These buckets are descriptive, not calibrated risk guarantees. The tuned fusion error summary found 580/920 errors.
+
+The released RGB and pose paths use the same deterministic preprocessing at evaluation and inference: RGB samples 16 center-cropped frames from the 8–92% temporal window with ImageNet normalization; the pose TCN uses 32-frame uniform interpolation plus root/hand scale normalization. The legacy STGCN uses its original first-32-frame preprocessing. This difference is intentional and recorded by modality.
+
+Run evaluation only when the local source videos and pose cache are available; the evaluator deliberately stops if an asset is missing rather than scoring a zero-filled fallback. Keep validation/test output directories separate so test predictions cannot overwrite the artifacts used to select fusion weights.
+
+```bash
+python scripts/evaluate.py --split val --output-dir results/val --modality rgb --checkpoint checkpoints_combined_resnet50/sign_model_best.pt
+python scripts/evaluate.py --split val --output-dir results/val --modality skeleton --checkpoint checkpoints_skeleton/stgcn_dg_best_spatial_seed42_best.pt
+python scripts/evaluate.py --split val --output-dir results/val --modality pose_tcn --checkpoint research_checkpoints/pose_temporal_uniform_v4/pose_temporal_uniform_v4_seed42_best.pt
+python scripts/tune_fusion.py --val-results-dir results/val --output results/fusion_weights.json
+python scripts/evaluate.py --split test --output-dir results/test --modality rgb --checkpoint checkpoints_combined_resnet50/sign_model_best.pt
+python scripts/evaluate.py --split test --output-dir results/test --modality skeleton --checkpoint checkpoints_skeleton/stgcn_dg_best_spatial_seed42_best.pt
+python scripts/evaluate.py --split test --output-dir results/test --modality pose_tcn --checkpoint research_checkpoints/pose_temporal_uniform_v4/pose_temporal_uniform_v4_seed42_best.pt
+python scripts/evaluate.py --split test --output-dir results/test --modality fusion --checkpoint checkpoints_fusion/fusion_viesign10k_best.pt
+python scripts/tune_fusion.py --val-results-dir results/val --test-results-dir results/test --output results/fusion_weights.json
+python scripts/summarize_ablation.py --results-dir results/test
+python scripts/error_analysis.py --predictions results/test/predictions_pose_tcn.csv --output results/test/error_summary_pose_tcn.md
+```
+
+The evaluator writes per-class CSV, confusion matrix, predictions, and compressed class-probability arrays. The probability arrays let `scripts/tune_fusion.py` search a 0.1-step simplex over RGB, skeleton, and pose-TCN probabilities on validation, then optionally score the selected weights on test. It emits `results/fusion_weights.json` plus `metrics_late_fusion.json` and `predictions_late_fusion.csv` in the test result directory. This is post-hoc score fusion and does not change the learned fusion checkpoint.
+
+The evaluator includes seed/runtime metadata and a seeded percentile 95% bootstrap interval for top-1 accuracy. The error-analysis script reports top confusions, error rates for `<16`, `16–32`, and `>32` frame clips, confidence buckets, and the ten lowest-F1 classes. `scripts/summarize_ablation.py` emits the ablation and latency tables and derives random and train-majority baselines from the manifest. `scripts/capture_environment.py` writes the active environment to `requirements.lock`.
+
+Run `python3 scripts/audit_evaluation_setup.py` first to record split counts, signer overlap, duplicate sample IDs, and label-map coverage in `results/evaluation_audit.json`; then run `python3 scripts/audit.py` to check preprocessing parity, pose normalization, and validation-fusion provenance. The current split is signer-disjoint; this does not prove cross-dataset or unseen-signer performance.
+
+For qualitative review, add `--export-frames` to `scripts/error_analysis.py`; it writes up to three representative errors per top confusion pair under the selected output directory. Add `--analyze-duration` to report error rate by clip-duration quartile. Missing source clips are explicitly counted and never replaced with synthetic imagery.
+
+Result files are generated locally and intentionally excluded from the inference release until they have been independently reviewed.

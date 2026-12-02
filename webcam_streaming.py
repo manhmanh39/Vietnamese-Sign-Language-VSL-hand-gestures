@@ -10,9 +10,7 @@ import numpy as np
 
 @dataclass
 class _Session:
-    history: Deque[Optional[Tuple[str, float]]] = field(
-        default_factory=lambda: deque(maxlen=3)
-    )
+    history: Deque[Optional[Tuple[str, float]]] = field(default_factory=deque)
     current_gloss: Optional[str] = None
     last_emitted: Optional[str] = None
     missed_updates: int = 0
@@ -24,12 +22,16 @@ class WebcamStreamSmoother:
         self,
         confidence_threshold: float = 0.30,
         min_votes: int = 2,
+        window_size: int = 5,
         release_after_misses: int = 2,
         max_sessions: int = 128,
         session_ttl_seconds: float = 300.0,
     ):
+        if window_size < 1 or min_votes < 1 or min_votes > window_size:
+            raise ValueError("Smoother window_size and min_votes must be positive and compatible.")
         self.confidence_threshold = confidence_threshold
         self.min_votes = min_votes
+        self.window_size = window_size
         self.release_after_misses = release_after_misses
         self.max_sessions = max_sessions
         self.session_ttl_seconds = session_ttl_seconds
@@ -45,7 +47,7 @@ class WebcamStreamSmoother:
             self._expire_sessions(now)
             session = self._sessions.get(session_id)
             if session is None:
-                session = _Session()
+                session = _Session(history=deque(maxlen=self.window_size))
                 self._sessions[session_id] = session
             else:
                 self._sessions.move_to_end(session_id)
@@ -67,6 +69,10 @@ class WebcamStreamSmoother:
             else:
                 session.history.append(None)
                 session.missed_updates += 1
+                if session.missed_updates >= self.release_after_misses:
+                    session.history.clear()
+                    session.current_gloss = None
+                    session.last_emitted = None
 
             votes: Dict[str, list[float]] = {}
             for item in session.history:

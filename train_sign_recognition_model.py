@@ -208,7 +208,9 @@ class TransferVSLClassifier(nn.Module):
             if ckpt_path.exists():
                 res50.load_state_dict(torch.load(ckpt_path, map_location="cpu"))
             else:
-                res50 = models.resnet50(weights=models.ResNet50_Weights.DEFAULT)
+                # Inference checkpoints contain the complete backbone.  Do not
+                # make a runtime network request merely to construct the model.
+                res50 = models.resnet50(weights=None)
 
             # Freeze early stages (stem + layer1 + layer2 + layer3)
             for param in res50.parameters():
@@ -228,7 +230,7 @@ class TransferVSLClassifier(nn.Module):
             if ckpt_path.exists():
                 mobilenet.load_state_dict(torch.load(ckpt_path, map_location="cpu"))
             else:
-                mobilenet = models.mobilenet_v3_small(weights=models.MobileNet_V3_Small_Weights.DEFAULT)
+                mobilenet = models.mobilenet_v3_small(weights=None)
 
             for param in mobilenet.features.parameters():
                 param.requires_grad = False

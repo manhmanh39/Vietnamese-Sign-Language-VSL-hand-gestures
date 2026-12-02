@@ -70,6 +70,7 @@ STATIC_OUT_DIR = FRONTEND_DIR / "static"
 STATIC_OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 CONFIDENCE_THRESHOLD = 0.30
+MIN_WEBCAM_FRAMES = 3
 RGB_ENSEMBLE_WEIGHT = 0.60
 RGB_TCN_WEIGHT = 0.75
 UNIFORM_RGB_WEIGHT = 0.60
@@ -294,6 +295,31 @@ class VSLBackendService:
                 arr = arr[:seq_len]
         return torch.from_numpy(arr).unsqueeze(0).to(self.device)
 
+    @staticmethod
+    def _has_detected_hands(keypoints: np.ndarray) -> bool:
+        keypoints = np.asarray(keypoints)
+        return (
+            keypoints.ndim == 3
+            and keypoints.shape[1:] == (75, 3)
+            and bool(np.any(keypoints[:, 33:75, 2] > 0.1))
+        )
+
+    @staticmethod
+    def _no_match_result(model_used: str, started_at: float) -> Dict:
+        return {
+            "status": "no_match",
+            "gloss": "",
+            "confidence": 0.0,
+            "raw_confidence": 0.0,
+            "vietnamese": "",
+            "top3": [],
+            "top5": [],
+            "latency_ms": round((time.perf_counter() - started_at) * 1000.0, 2),
+            "preprocessing_latency_ms": 0.0,
+            "model_inference_latency_ms": 0.0,
+            "model_used": model_used,
+        }
+
     def _sample_pose_video_frames(self, video_path: str) -> np.ndarray:
         capture = cv2.VideoCapture(video_path)
         if not capture.isOpened():
@@ -320,6 +346,7 @@ class VSLBackendService:
         include_scores: bool = False,
         pose_frames_rgb: Optional[np.ndarray] = None,
         pose_keypoints: Optional[np.ndarray] = None,
+        reject_no_hands: bool = False,
     ) -> Dict:
         t0 = time.perf_counter()
         rgb_tensor = (
@@ -339,6 +366,8 @@ class VSLBackendService:
                         pose_frames_rgb, preserve_sequence=True
                     ).squeeze(0).cpu().numpy()
                 )
+                if reject_no_hands and not self._has_detected_hands(raw_kp):
+                    return self._no_match_result("uniform_pose_tcn", t0)
                 enriched = uniform_normalize(raw_kp, seq_len=self.pose_seq_len)
                 skel_in = torch.from_numpy(enriched).unsqueeze(0).to(self.device)
                 preprocessing_done = time.perf_counter()
@@ -356,6 +385,8 @@ class VSLBackendService:
                     if pose_keypoints is not None
                     else self._frames_to_skel_tensor(pose_frames_rgb).squeeze(0).cpu().numpy()
                 )
+                if reject_no_hands and not self._has_detected_hands(raw_kp):
+                    return self._no_match_result("late_fusion", t0)
                 enriched = normalize_and_enrich_skeleton(raw_kp, seq_len=32, is_train=False)
                 skel_in = torch.from_numpy(enriched).unsqueeze(0).to(self.device)
                 preprocessing_done = time.perf_counter()
@@ -378,6 +409,8 @@ class VSLBackendService:
                         preserve_sequence=bool(self.uniform_pose_tcn_models),
                     ).squeeze(0).cpu().numpy()
                 )
+                if reject_no_hands and not self._has_detected_hands(raw_kp):
+                    return self._no_match_result("pose_recognizer", t0)
                 if self.uniform_pose_tcn_models:
                     enriched = uniform_normalize(raw_kp, seq_len=self.pose_seq_len)
                     skel_in = torch.from_numpy(enriched).unsqueeze(0).to(self.device)
@@ -433,6 +466,8 @@ class VSLBackendService:
                     if pose_keypoints is not None
                     else self._frames_to_skel_tensor(pose_frames_rgb)
                 )
+                if reject_no_hands and not self._has_detected_hands(skel_tensor.squeeze(0).cpu().numpy()):
+                    return self._no_match_result("fusion", t0)
                 preprocessing_done = time.perf_counter()
                 logits = self.fusion_model(rgb_tensor, skel_tensor)
                 probs = F.softmax(logits, dim=1)[0].cpu().numpy()
@@ -488,6 +523,18 @@ class VSLBackendService:
         return result
 
     def predict_video_file(self, video_path: str, model_type: str = "spatial_dg") -> Dict:
+        capture = cv2.VideoCapture(video_path)
+        if not capture.isOpened():
+            capture.release()
+            raise ValueError("Video không hợp lệ hoặc không thể mở.")
+        frame_count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        capture.release()
+        if frame_count < MIN_WEBCAM_FRAMES:
+            return {
+                "status": "too_short",
+                "message": f"Video cần ít nhất {MIN_WEBCAM_FRAMES} khung hình hợp lệ.",
+                "frames_received": frame_count,
+            }
         frames = sample_video_frames(video_path, num_frames=self.num_frames, frame_size=self.frame_size, is_train=False)
         if frames is None or len(frames) == 0 or np.all(frames == 0):
             raise ValueError("Video không hợp lệ hoặc không thể đọc khung hình.")
@@ -862,12 +909,24 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
             svc._reset_holistic()
         try:
             frames_rgb = decode_webcam_frames(data.get("frames"))
+            if len(frames_rgb) < MIN_WEBCAM_FRAMES:
+                return jsonify({
+                    "status": "too_short",
+                    "frames_received": len(frames_rgb),
+                    "minimum_frames": MIN_WEBCAM_FRAMES,
+                })
             raw_pose_frames = data.get("pose_frames")
             pose_frames_rgb = (
                 decode_webcam_frames(raw_pose_frames, max_frames=256)
                 if raw_pose_frames is not None
                 else frames_rgb
             )
+            if len(pose_frames_rgb) < MIN_WEBCAM_FRAMES:
+                return jsonify({
+                    "status": "too_short",
+                    "pose_frames_received": len(pose_frames_rgb),
+                    "minimum_frames": MIN_WEBCAM_FRAMES,
+                })
             requested_models = data.get("models")
             if requested_models is not None:
                 supported_models = {
@@ -916,6 +975,7 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
                             include_scores=bool(data.get("include_scores", False)),
                             pose_frames_rgb=pose_frames_rgb,
                             pose_keypoints=shared_pose_keypoints,
+                            reject_no_hands=True,
                         )
                         prediction["pose_extraction_latency_ms"] = round(
                             pose_extraction_ms, 2
@@ -949,6 +1009,7 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
                 model_type=model_type,
                 include_scores=bool(data.get("include_scores", False)),
                 pose_frames_rgb=pose_frames_rgb,
+                reject_no_hands=True,
             )
             res["frames_received"] = len(frames_rgb)
             res["pose_frames_received"] = len(pose_frames_rgb)
@@ -971,6 +1032,12 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
             return jsonify({"status": "error", "message": "session_id không hợp lệ."}), 400
         try:
             frames_rgb = decode_webcam_frames(data.get("frames"))
+            if len(frames_rgb) < MIN_WEBCAM_FRAMES:
+                return jsonify({
+                    "status": "too_short",
+                    "frames_received": len(frames_rgb),
+                    "minimum_frames": MIN_WEBCAM_FRAMES,
+                })
             model_type = str(data.get("model", "rgb"))
             pose_keypoints = None
             pose_frames_processed = 0
@@ -989,11 +1056,13 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
                     frames_rgb,
                     model_type=model_type,
                     pose_keypoints=pose_keypoints,
+                    reject_no_hands=True,
                 )
             else:
                 prediction = svc.predict_from_rgb_frames(
                     frames_rgb,
                     model_type=model_type,
+                    reject_no_hands=True,
                 )
             if pose_keypoints is not None:
                 prediction["pose_extraction_latency_ms"] = round(pose_extraction_ms, 2)

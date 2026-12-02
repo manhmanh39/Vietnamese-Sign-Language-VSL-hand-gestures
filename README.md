@@ -85,9 +85,33 @@ docker run --rm --gpus all -p 8000:8000 vsl-inference-demo
 
 Docker builds receive the LFS-resolved checkpoint files only when the repository was cloned with `git lfs pull` first.
 
+## Experiments and reproducibility
+
+The evaluation protocol and the existing held-out results are described in [RESULTS.md](RESULTS.md). Run evaluation only when the local source videos and pose cache are available; the evaluator deliberately stops if an asset is missing rather than scoring a zero-filled fallback.
+
+```bash
+python3 scripts/audit_evaluation_setup.py
+python3 scripts/capture_environment.py
+python3 scripts/evaluate.py --split val --output-dir results/val --modality rgb --checkpoint checkpoints_combined_resnet50/sign_model_best.pt
+python3 scripts/evaluate.py --split val --output-dir results/val --modality skeleton --checkpoint checkpoints_skeleton/stgcn_dg_best_spatial_seed42_best.pt
+python3 scripts/evaluate.py --split val --output-dir results/val --modality pose_tcn --checkpoint research_checkpoints/pose_temporal_uniform_v4/pose_temporal_uniform_v4_seed42_best.pt
+python3 scripts/evaluate.py --split test --output-dir results/test --modality rgb --checkpoint checkpoints_combined_resnet50/sign_model_best.pt
+python3 scripts/evaluate.py --split test --output-dir results/test --modality skeleton --checkpoint checkpoints_skeleton/stgcn_dg_best_spatial_seed42_best.pt
+python3 scripts/evaluate.py --split test --output-dir results/test --modality pose_tcn --checkpoint research_checkpoints/pose_temporal_uniform_v4/pose_temporal_uniform_v4_seed42_best.pt
+python3 scripts/evaluate.py --split test --output-dir results/test --modality fusion --checkpoint checkpoints_fusion/fusion_viesign10k_best.pt
+python3 scripts/tune_fusion.py --val-results-dir results/val --test-results-dir results/test --output results/fusion_weights.json
+python3 scripts/audit.py
+python3 scripts/summarize_ablation.py --results-dir results/test
+python3 scripts/error_analysis.py --predictions results/test/predictions_pose_tcn.csv --output results/test/error_summary_pose_tcn.md
+```
+
+The evaluator saves per-class metrics, confusion matrices, per-sample predictions, and compressed per-class probability arrays. Keep validation and test output directories separate: fusion weights are selected only from validation probabilities, then applied once to test probabilities. Metrics include a seeded 95% bootstrap interval for top-1 accuracy and the runtime environment. `--device cpu` and `--device cuda` provide comparable latency measurements on each available target; do not compare latency between different devices as though it were a model-only ablation. The split audit checks signer separation, but it does not establish generalization to signers outside this dataset.
+
 ## Limitations
 
 - Recognition is limited to the checkpoint's 420 isolated-sign classes.
 - Text-to-Sign concatenates real clips; it is not a generative avatar or sentence-level signing model.
 - Webcam and replay behavior have not been benchmarked on every browser/camera combination.
+- Webcam requests need at least three frames; pose-based paths abstain with `no_match` when no hand landmarks are detected. Multiple signers in a frame are not explicitly separated.
+- Pose normalization is invariant for confidently observed landmarks, but weak/missing joints are affected by normalization floors; confidence-masked edge cases remain a limitation.
 - No credentials, datasets, local environments, caches, or generated demo videos are part of this release.

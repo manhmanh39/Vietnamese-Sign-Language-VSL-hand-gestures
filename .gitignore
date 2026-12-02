@@ -82,6 +82,7 @@ VSL_Dataset/checkpoints_metric/*.pt
 /datasets/
 /cache/
 /reports/
+/results/
 /research_reports/
 /research_outputs/
 /runs/
