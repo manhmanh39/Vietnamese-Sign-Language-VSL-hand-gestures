@@ -1,180 +1,247 @@
-import {backend, request} from './api.js';
-import {notice, render} from './results.js';
+import { backend, request } from './api.js';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(el => [el.id, el]));
-let source = 'upload';
-let clip, preview, stream, recorder, pending;
-let generation = 0;
-let opening = false;
-const initial = 'Kết quả sẽ xuất hiện sau khi bạn gửi video.';
-ui.labels.textContent = 'Danh sách pilot · ' + ["bà","bánh mì","buổi sáng","chúc mừng","con chuột","con cọp","con muỗi","con nuôi","cửa hàng","dây điện","dầu ăn","em trai","giúp đỡ","h","hiểu","hoa","học giỏi","họp","hỏi","hối hận","kinh nghiệm","màn","màu trắng","mùa xuân","thường xuyên","tò mò","xem","yếu"].join(' · ');
-function sync() {
-  const cam = source === 'webcam';
-  ui.upload.setAttribute('aria-pressed', String(!cam));
-  ui.webcam.setAttribute('aria-pressed', String(cam));
-  ui.choose.hidden = cam;
-  ui.camera.hidden = !cam || !!stream;
-  ui.camera.disabled = opening;
-  ui.record.hidden = !stream || !!recorder;
-  ui.stop.hidden = !recorder;
-  ui.download.hidden = !cam || !clip;
-  ui.download.disabled = !clip;
-  ui.submit.disabled = !clip || !!pending;
-  ui.submit.textContent = pending ? 'Đang nhận diện…' : 'Nhận diện video';
-  ui.player.hidden = !clip && !stream;
-  ui.empty.hidden = !ui.player.hidden;
-  ui.prompt.textContent = cam ? 'Quay video ký hiệu' : 'Kéo thả video vào đây';
-  ui.hint.textContent = cam ? 'Nhận diện sau khi dừng quay' : 'MP4 hoặc WebM';
-}
-function cancelPrediction() {
-  pending?.abort();
-  pending = null;
-  notice(initial);
-}
-function release() {
-  generation++;
-  opening = false;
-  if (recorder && recorder.state !== 'inactive') recorder.stop();
-  recorder = null;
-  stream?.getTracks().forEach(track => track.stop());
-  stream = null;
-  ui.player.pause();
-  ui.player.srcObject = null;
-  ui.player.removeAttribute('src');
-  ui.player.load();
-  if (preview) URL.revokeObjectURL(preview);
-  clip = preview = null;
-  ui.file.value = '';
-  cancelPrediction();
-}
-function selectSource(next) {
-  release();
-  source = next;
-  ui.info.textContent = '';
-  sync();
-}
-function loadClip(blob, name) {
-  release();
-  clip = blob;
-  preview = URL.createObjectURL(blob);
-  ui.player.controls = true;
-  ui.player.muted = false;
-  ui.player.src = preview;
-  ui.info.textContent = name;
-  sync();
-}
-function upload(file) {
-  if (!file) return;
-  if (!file.size || !/\.(mp4|webm)$/i.test(file.name)) {
-    selectSource('upload');
-    ui.info.textContent = 'Hãy chọn tệp MP4 hoặc WebM có dữ liệu.';
-    return;
+ui.url.value = window.location.origin.startsWith('http') ? window.location.origin : 'http://localhost:8000';
+
+let clip = null;
+let previewUrl = null;
+let camStream = null;
+let camTimer = null;
+let camBuffer = [];
+let camFrameTimes = [];
+let camBusy = false;
+let camSequence = [];
+let camSessionId = null;
+
+function stopWebcam() {
+  if (camSessionId) {
+    const sessionId = camSessionId;
+    camSessionId = null;
+    request(backend(ui.url.value), 'webcam/stream/reset', { session_id: sessionId }, null, true)
+      .catch(error => console.warn('Could not reset webcam session:', error));
   }
-  loadClip(file, file.name);
+  if (camTimer) {
+    clearInterval(camTimer.captureId);
+    clearInterval(camTimer.inferId);
+    camTimer = null;
+  }
+  if (camStream) {
+    for (const track of camStream.getTracks()) track.stop();
+    camStream = null;
+  }
+  ui.camVideo.srcObject = null;
+  ui.camStart.disabled = false;
+  ui.camStreamBtn.disabled = true;
+  ui.camStreamBtn.hidden = false;
+  ui.camStopBtn.hidden = true;
+  ui.camStatus.textContent = 'Đã dừng webcam.';
 }
-ui.upload.onclick = () => selectSource('upload');
-ui.webcam.onclick = () => selectSource('webcam');
-ui.choose.onclick = () => ui.file.click();
-ui.file.onchange = () => upload(ui.file.files[0]);
-ui.stage.ondragover = e => { e.preventDefault(); if (source === 'upload') ui.stage.classList.add('drag'); };
-ui.stage.ondragleave = () => ui.stage.classList.remove('drag');
-ui.stage.ondrop = e => {
-  e.preventDefault();
-  ui.stage.classList.remove('drag');
-  if (source === 'upload') upload(e.dataTransfer.files[0]);
-};
-ui.camera.onclick = async () => {
-  release();
-  const token = generation;
-  opening = true;
-  sync();
-  ui.info.textContent = 'Đang yêu cầu quyền camera…';
+
+// Tabs
+function switchTab(active) {
+  if (active !== 'cam' && camStream) stopWebcam();
+  const map = { v2t: [ui.tabV2T, ui.panelV2T], t2v: [ui.tabT2V, ui.panelT2V], cam: [ui.tabCam, ui.panelCam] };
+  for (const [k, [btn, panel]] of Object.entries(map)) {
+    const on = k === active;
+    btn.setAttribute('aria-pressed', String(on));
+    panel.hidden = !on;
+  }
+}
+ui.tabV2T.onclick = () => switchTab('v2t');
+ui.tabT2V.onclick = () => switchTab('t2v');
+ui.tabCam.onclick = () => switchTab('cam');
+
+// Health & Labels
+async function loadMeta() {
+  const base = backend(ui.url.value);
   try {
-    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
-      throw new Error('Hãy dùng trình duyệt hỗ trợ quay video trên localhost hoặc HTTPS.');
-    const media = await navigator.mediaDevices.getUserMedia({video:true, audio:false});
-    if (token !== generation) { media.getTracks().forEach(t => t.stop()); return; }
-    stream = media;
-    ui.player.srcObject = media;
-    ui.player.controls = false;
-    ui.player.muted = true;
-    await ui.player.play();
-    if (token === generation) ui.info.textContent = 'Giữ hai tay trong khung hình rồi bấm bắt đầu quay.';
+    const h = await request(base, 'health');
+    ui.connection.textContent = `Kết nối OK · ${h.gpu_name} (${h.device}) · Models: ${h.loaded_models.join(', ')} · T2V glosses: ${h.t2v_gloss_count}`;
+    ui.healthBadge.textContent = `${h.num_classes} Glosses · ${h.gpu_name}`;
+    const lbl = await request(base, 'labels');
+    ui.labels.textContent = `${lbl.count} ký hiệu: ` + lbl.labels.join(' · ');
   } catch (e) {
-    if (token !== generation) return;
-    release();
-    ui.info.textContent = e.name === 'NotAllowedError' ? 'Quyền camera bị từ chối. Hãy cấp quyền rồi mở lại camera.' : 'Không mở được camera. ' + e.message;
-  } finally { if (token === generation) opening = false; sync(); }
-};
-ui.record.onclick = () => {
-  const token = generation;
-  const chunks = [];
-  try {
-    const mimeType = ['video/webm;codecs=vp8','video/webm','video/mp4'].find(t => MediaRecorder.isTypeSupported(t));
-    if (!mimeType) throw new Error('Trình duyệt chưa hỗ trợ ghi MP4 hoặc WebM.');
-    recorder = new MediaRecorder(stream, {mimeType});
-    recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-    recorder.onstop = () => {
-      if (token !== generation) return;
-      const blob = new Blob(chunks, {type:mimeType});
-      if (blob.size) loadClip(blob, 'Đã quay xong. Xem lại clip rồi bấm nhận diện.');
-      else { selectSource('webcam'); ui.info.textContent = 'Clip trống. Hãy mở camera và quay lại.'; }
-    };
-    recorder.onerror = () => { if (token === generation) { selectSource('webcam'); ui.info.textContent = 'Ghi hình thất bại. Hãy mở camera và quay lại.'; } };
-    recorder.start();
-    ui.info.textContent = '● Đang quay';
-  } catch (e) { release(); ui.info.textContent = e.message; }
-  sync();
-};
-ui.stop.onclick = () => { if (recorder?.state === 'recording') recorder.stop(); };
-ui.download.onclick = () => {
-  if (!clip || !preview) return;
-  const ext = clip.type.includes('mp4') ? 'mp4' : 'webm';
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const link = document.createElement('a');
-  link.href = preview;
-  link.download = `vsl-webcam-${stamp}.${ext}`;
-  document.body.append(link);
-  link.click();
-  link.remove();
-};
-ui.mode.onchange = () => { cancelPrediction(); sync(); };
-let checkVersion = 0;
-ui.url.oninput = () => { checkVersion++; cancelPrediction(); sync(); ui.connection.textContent = ''; };
-ui.health.onclick = async () => {
-  const version = ++checkVersion;
-  ui.connection.textContent = 'Đang kiểm tra…';
-  try {
-    const base = backend(ui.url.value);
-    const signal = AbortSignal.timeout(20000);
-    const [health, labels] = await Promise.all([request(base,'health',undefined,signal), request(base,'labels',undefined,signal)]);
-    if (version !== checkVersion) return;
-    if (health.status !== 'healthy' || !Array.isArray(labels.labels)) throw new Error('Phản hồi kiểm tra chưa hợp lệ.');
-    ui.connection.textContent = 'Đã kết nối · ' + health.device + ' · ' + labels.labels.length + ' ký hiệu';
-    ui.labels.textContent = labels.labels.join(' · ');
-  } catch (e) { if (version === checkVersion) ui.connection.textContent = e.message; }
-};
+    ui.connection.textContent = e.message;
+  }
+}
+ui.health.onclick = loadMeta;
+loadMeta();
+
+// Panel 1: Video-to-Text
+function loadFile(file) {
+  if (!file || !file.size) return;
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  clip = file;
+  previewUrl = URL.createObjectURL(file);
+  ui.player.src = previewUrl;
+  ui.player.controls = true;
+  ui.player.hidden = false;
+  ui.empty.hidden = true;
+  ui.info.textContent = `${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
+  ui.submit.disabled = false;
+}
+ui.choose.onclick = () => ui.file.click();
+ui.file.onchange = () => loadFile(ui.file.files[0]);
+ui.stage.ondragover = e => { e.preventDefault(); ui.stage.classList.add('drag'); };
+ui.stage.ondragleave = () => ui.stage.classList.remove('drag');
+ui.stage.ondrop = e => { e.preventDefault(); ui.stage.classList.remove('drag'); loadFile(e.dataTransfer.files[0]); };
+
 ui.submit.onclick = async () => {
-  if (!clip || pending) return;
-  const job = new AbortController();
-  pending = job;
-  sync();
-  notice('Backend đang xử lý video…');
-  const timer = setTimeout(() => job.abort(), 180000);
+  if (!clip) return;
+  const base = backend(ui.url.value);
+  ui.submit.disabled = true;
+  ui.submit.textContent = 'Đang nhận diện...';
+  ui.output.innerHTML = '<p class="muted">Đang xử lý video trên GPU...</p>';
   try {
     const mode = ui.mode.value;
-    const path = mode === 'single' ? 'recognize-clip' : 'decode-stream';
-    const data = await request(backend(ui.url.value), path, clip, job.signal);
-    if (pending === job) render(data, mode, ui.player);
+    const model = ui.v2tModel.value;
+    const path = mode === 'sequence' ? 'decode-stream' : `recognize-clip?model=${encodeURIComponent(model)}`;
+    const data = await request(base, path, clip);
+    if (mode === 'sequence') {
+      ui.output.innerHTML = `
+        <h3>Chuỗi ký hiệu</h3>
+        <p class="answer">${data.decoded_gloss_sequence.join(' → ')}</p>
+        <p><strong>Tiếng Việt:</strong> ${data.vietnamese}</p>
+        <p class="muted">Latency: ${data.latency_ms} ms</p>
+      `;
+    } else {
+      const pct = (data.confidence * 100).toFixed(2);
+      const list = data.top5.map(x => `<li>${x.gloss} · ${(x.confidence * 100).toFixed(2)}%</li>`).join('');
+      ui.output.innerHTML = `
+        ${data.status === 'uncertain' ? '<p class="warn">Độ tin cậy thấp (dưới ngưỡng 30%), hiển thị dự đoán gần nhất.</p>' : ''}
+        <h3>Ký hiệu dự đoán</h3>
+        <p class="answer">${data.gloss}</p>
+        <div class="bar-wrap"><div class="bar-fill" style="width:${Math.min(100, data.confidence * 100)}%"></div></div>
+        <p><strong>Độ tin cậy:</strong> ${pct}% · <strong>Model:</strong> ${data.model_used} · <strong>Latency:</strong> ${data.latency_ms} ms</p>
+        <p><strong>Câu tiếng Việt:</strong> ${data.vietnamese}</p>
+        <h3>Top-5 dự đoán</h3>
+        <ol>${list}</ol>
+      `;
+    }
   } catch (e) {
-    if (pending === job) notice(job.signal.aborted ? 'Hết thời gian chờ. Hãy thử clip ngắn hơn.' : e.message, 'warn');
+    ui.output.innerHTML = `<p class="warn">${e.message}</p>`;
   } finally {
-    clearTimeout(timer);
-    if (pending === job) pending = null;
-    sync();
+    ui.submit.disabled = false;
+    ui.submit.textContent = 'Nhận diện video';
   }
 };
-window.addEventListener('pagehide', release);
-window.addEventListener('pageshow', sync);
-notice(initial);
-sync();
+
+// Panel 2: Text-to-Video / AI Avatar
+document.querySelectorAll('.chip').forEach(btn => {
+  btn.onclick = () => { ui.t2vText.value = btn.dataset.text; };
+});
+
+ui.t2vBtn.onclick = async () => {
+  const text = ui.t2vText.value.trim();
+  if (!text) return;
+  const base = backend(ui.url.value);
+  ui.t2vBtn.disabled = true;
+  ui.t2vStatus.textContent = 'Đang tìm gloss và tạo video...';
+  ui.t2vPlayer.hidden = true;
+  try {
+    const data = await request(base, 'text-to-sign', { text, mode: ui.t2vMode.value }, null, true);
+    let html = `<p><strong>Gloss khớp dữ liệu:</strong> ${data.matched_glosses.length ? data.matched_glosses.join(' → ') : 'Không có'}</p>`;
+    if (data.unmatched_tokens?.length) {
+      html += `<p class="warn">${data.limitation_note}</p>`;
+    }
+    ui.t2vResult.innerHTML = html;
+    if (data.video_url) {
+      ui.t2vPlayer.src = base + data.video_url + '?t=' + Date.now();
+      ui.t2vPlayer.hidden = false;
+      ui.t2vPlayer.play().catch(() => {});
+      ui.t2vStatus.textContent = 'Hoàn tất.';
+    } else {
+      ui.t2vStatus.textContent = 'Không tìm thấy clip khớp trong dataset.';
+    }
+  } catch (e) {
+    ui.t2vResult.innerHTML = `<p class="warn">${e.message}</p>`;
+    ui.t2vStatus.textContent = '';
+  } finally {
+    ui.t2vBtn.disabled = false;
+  }
+};
+
+// Panel 3: Real-time Webcam
+ui.camStart.onclick = async () => {
+  if (camStream) return;
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ video: { width: 480, height: 360 }, audio: false });
+    ui.camVideo.srcObject = camStream;
+    ui.camStart.disabled = true;
+    ui.camStreamBtn.disabled = false;
+    ui.camStatus.textContent = 'Webcam đã sẵn sàng. Bấm "Bắt đầu nhận diện Real-time".';
+  } catch (e) {
+    ui.camStatus.textContent = 'Không mở được webcam trình duyệt: ' + e.message;
+  }
+};
+
+ui.camStreamBtn.onclick = () => {
+  if (!camStream) return;
+  const ctx = ui.camCanvas.getContext('2d');
+  camBuffer = [];
+  camFrameTimes = [];
+  camSequence = [];
+  ui.camStreamBtn.hidden = true;
+  ui.camStopBtn.hidden = false;
+  ui.camStatus.textContent = 'Đang tạo cửa sổ trượt 32 frame; cần vài giây để khởi động...';
+  const captureWidth = ui.camVideo.videoWidth || 480;
+  const captureHeight = ui.camVideo.videoHeight || 360;
+  ui.camCanvas.width = captureWidth;
+  ui.camCanvas.height = captureHeight;
+  const sessionId = globalThis.crypto?.randomUUID
+    ? globalThis.crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  camSessionId = sessionId;
+
+  const captureId = setInterval(() => {
+    ctx.drawImage(ui.camVideo, 0, 0, captureWidth, captureHeight);
+    camBuffer.push(ui.camCanvas.toDataURL('image/jpeg', 0.9));
+    camFrameTimes.push(performance.now());
+    if (camBuffer.length > 32) {
+      camBuffer.shift();
+      camFrameTimes.shift();
+    }
+  }, 100);
+
+  const inferId = setInterval(async () => {
+    if (camBusy || camBuffer.length < 32) return;
+    camBusy = true;
+    try {
+      const base = backend(ui.url.value);
+      const requestStarted = performance.now();
+      const newestFrameCapturedAt = camFrameTimes[camFrameTimes.length - 1];
+      const data = await request(base, 'webcam/stream', {
+        frames: [...camBuffer],
+        model: ui.camModel.value,
+        session_id: sessionId,
+      }, null, true);
+      const displayedAt = performance.now();
+      const roundTripMs = Math.round(displayedAt - requestStarted);
+      const newestFrameToTextMs = Math.round(displayedAt - newestFrameCapturedAt);
+      if (data.emitted_gloss) {
+        camSequence.push(data.emitted_gloss);
+        if (camSequence.length > 20) camSequence.shift();
+      }
+      const currentGloss = data.stable_gloss;
+      const top3 = data.top3.map(x => `<li>${x.gloss} · ${(x.confidence * 100).toFixed(1)}%</li>`).join('');
+      ui.camOutput.innerHTML = `
+        <h3>Ký hiệu hiện tại</h3>
+        <p class="answer">${currentGloss || (data.status === 'uncertain' ? 'Chưa đủ tin cậy' : 'Đang xác nhận...')}</p>
+        <div class="bar-wrap"><div class="bar-fill" style="width:${Math.min(100, data.confidence * 100)}%"></div></div>
+        <p><strong>Trạng thái:</strong> ${data.status === 'uncertain' ? 'Chưa xác nhận' : (currentGloss ? 'Ổn định' : 'Đang xác nhận')} · <strong>Độ tin cậy:</strong> ${(data.confidence * 100).toFixed(1)}% · <strong>Server:</strong> ${data.latency_ms} ms · <strong>Pose mới:</strong> ${data.pose_frames_processed} frames / ${data.pose_extraction_latency_ms} ms · <strong>Yêu cầu→phản hồi:</strong> ${roundTripMs} ms · <strong>Frame mới nhất→text:</strong> ${newestFrameToTextMs} ms (${data.frames_received} frames)</p>
+        <p><strong>Chuỗi tạm thời:</strong> ${camSequence.length ? camSequence.join(' → ') : '—'}</p>
+        <p class="muted">Ứng viên hiện tại: ${data.candidate_gloss || '—'} · phiếu ổn định: ${data.stability_votes}</p>
+        <ol>${top3}</ol>
+      `;
+    } catch (e) {
+      ui.camOutput.innerHTML = `<p class="warn">${e.message}</p>`;
+    } finally {
+      camBusy = false;
+    }
+  }, 200);
+
+  camTimer = { captureId, inferId };
+};
+
+ui.camStopBtn.onclick = stopWebcam;
+window.addEventListener('beforeunload', stopWebcam);

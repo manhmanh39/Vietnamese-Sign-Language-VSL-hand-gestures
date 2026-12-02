@@ -1,128 +1,93 @@
-# VSL Dictionary Crawler
+# Vietnamese Sign Language (VSL) inference demo
 
-Crawler research starter for `https://tudienngonngukyhieu.com/`.
+This repository packages an inference-only research demo for 420 isolated Vietnamese signs. It provides three browser demos from one local Flask server:
 
-## What it does
+- **Video to text:** upload an isolated-sign clip for a gloss prediction, confidence, Top-5, and heuristic Vietnamese rendering.
+- **Text to sign:** concatenate licensed VieSign-10K clips, or draw a skeleton avatar, for the glosses available locally.
+- **Webcam:** capture browser frames and run the same local recognizer.
 
-- Starts from the homepage and discovers linked category/index pages.
-- Crawls `/phan-loai/` category pages and follows pagination links discovered in HTML.
-- Discovers vocabulary detail pages (`/tu-ngu/`) and other relevant internal routes.
-- Extracts page title, candidate gloss, category/region labels, text, links, images, video/audio references, and embedded-player URLs.
-- Stores progress in SQLite (`crawler.sqlite3`) so interrupted crawls can resume.
-- Exports JSONL, CSV, media manifest, summary and logs.
-- Deduplicates media by SHA-256 when direct media download is enabled.
-- Downloads only direct media files from the same host or explicitly allowlisted hosts.
+This is research software, not a translation or interpretation service. Continuous-sign decoding is a sliding-window heuristic and has not been evaluated as CSLR.
 
-## Important permission and safety notes
-
-The website's public pages are not, by themselves, proof that bulk downloading or ML training use is licensed.
-Before downloading or using media in a model, review the website's terms and copyright notices and obtain permission from the site owner/rightsholders where needed. Respect `robots.txt`, rate limits, and third-party platform terms. This crawler does not bypass login, CAPTCHA, paywalls, hotlink protection, or access controls.
-
-The script checks `robots.txt` and stops if it cannot verify the file (except an HTTP 404). It uses a conservative 2-second delay by default. Do not increase request rate without permission.
-
-Vimeo/YouTube embeds are saved as references; they are not downloaded or extracted from the player. Use official download/export mechanisms only where you have permission.
-
-## Install
+## Fresh install
 
 ```bash
-python -m venv .venv
-# Linux/macOS:
+git clone https://github.com/manhmanh39/Vietnamese-Sign-Language-VSL-hand-gestures.git
+cd Vietnamese-Sign-Language-VSL-hand-gestures
+git lfs pull
+python3 -m venv .venv
 source .venv/bin/activate
-# Windows PowerShell:
-# .venv\Scripts\Activate.ps1
-
+pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-## First run: small test
+`git lfs pull` downloads the release checkpoints tracked by Git LFS. CPU execution is supported but substantially slower; a compatible CUDA PyTorch installation is recommended for webcam use. Install `ffmpeg` for Text-to-Sign output (for example, `sudo apt-get install ffmpeg`).
+
+## Included inference assets
+
+The following checkpoints are versioned through Git LFS, not normal Git blobs:
+
+| Asset | Size | Purpose |
+| --- | ---: | --- |
+| `checkpoints_combined_resnet50/sign_model_best.pt` | 110 MiB | RGB ResNet-50 + BiGRU recognizer |
+| `checkpoints_fusion/fusion_viesign10k_best.pt` | 116 MiB | optional RGB/pose fusion model |
+| `checkpoints_skeleton/stgcn_dg_best_spatial_seed42_best.pt` | 2.5 MiB | fallback spatial-DG pose recognizer |
+| `research_checkpoints/pose_temporal_uniform_v4/pose_temporal_uniform_v4_seed{42,123}_best.pt` | 7.0 MiB each | default two-model pose TCN ensemble |
+| `assets/linguistics/{lexicon,grammar_rules}.json` | 872 KiB combined | Vietnamese grammar rendering |
+| `assets/labels/class_to_idx.json` | 12 KiB | class-label reference |
+
+No videos, pose caches, manifests, raw datasets, reports, or training outputs are included. The 67 MiB TriViS motion index is also excluded because its entries depend on excluded source media.
+
+## Optional data for Text-to-Sign clips and avatar motion
+
+Video-to-Text and Webcam work immediately after the fresh install. Text-to-Sign requires the source dataset and generated local manifests/pose files; these are intentionally separate because of size and data rights.
+
+After confirming the [VieSign-10K Zenodo terms](https://zenodo.org/records/17943573), download it with the included helper, then build the local indexes:
 
 ```bash
-python crawl_vsl_dictionary.py --output VSL_Dataset --max-pages 20
+python utils/download_viesign10k.py
+python src/datasets/prepare_pools.py
+python src/scripts/extract_skeleton_viesign10k_mediapipe.py
 ```
 
-Check:
-- `VSL_Dataset/crawler.log`
-- `VSL_Dataset/crawl_summary.json`
-- `VSL_Dataset/vsl_metadata.csv`
-- `VSL_Dataset/media_manifest.csv`
+The helper downloads the official approximately 5.9 GB archive. Do not commit the downloaded dataset or generated `data/` directory.
 
-## Full metadata crawl
+## Run all three demos
 
-After verifying the test output and confirming the website permits the activity:
+Start the server:
 
 ```bash
-python crawl_vsl_dictionary.py --output VSL_Dataset
+python backend_app.py --host 127.0.0.1 --port 8000
 ```
 
-## Download permitted direct media
-
-Only after confirming rights/licensing:
+Open <http://127.0.0.1:8000> and use the **Video to Text**, **Text to Sign**, and **Webcam** tabs. For command-line checks in a second terminal:
 
 ```bash
-python crawl_vsl_dictionary.py --output VSL_Dataset \
-  --download-media --confirm-media-rights
+# 1. Video-to-Text (replace clip.mp4 with an isolated-sign clip)
+curl --data-binary @clip.mp4 -H 'Content-Type: video/mp4' \
+  http://127.0.0.1:8000/api/v1/recognize-clip
+
+# 2. Text-to-Sign (requires the optional dataset setup above)
+curl -X POST http://127.0.0.1:8000/api/v1/text-to-sign \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"tự tin","mode":"video"}'
+
+# 3. Webcam is browser-only: open the Webcam tab and grant camera permission.
 ```
 
-If a separate media host is explicitly authorized, add it:
+Use `"mode":"avatar"` for skeleton rendering; it also needs the locally generated pose files. The service explicitly returns `no_match` when a requested term has no locally available clip.
+
+## Docker
 
 ```bash
-python crawl_vsl_dictionary.py --output VSL_Dataset \
-  --download-media --confirm-media-rights \
-  --allowed-media-host cdn.example.org
+docker build -t vsl-inference-demo .
+docker run --rm --gpus all -p 8000:8000 vsl-inference-demo
 ```
 
-Do not add Vimeo/YouTube player domains expecting the script to download their videos; player embeds are references, not direct downloadable media.
+Docker builds receive the LFS-resolved checkpoint files only when the repository was cloned with `git lfs pull` first.
 
-## Resume
+## Limitations
 
-Run exactly the same command again. Pages already marked `done` are not fetched again. Failed pages remain marked `error` for inspection. To automatically re-queue failed pages and failed media, add `--retry-errors`:
-
-```bash
-python crawl_vsl_dictionary.py --output VSL_Dataset --retry-errors
-``` 
-
-Alternatively, reset only selected records with SQL:
-
-To retry failed media:
-
-```sql
-UPDATE media SET status='queued', last_error=NULL WHERE status='error';
-```
-
-You can run these statements using a SQLite GUI or:
-
-```bash
-python -c "import sqlite3; c=sqlite3.connect('VSL_Dataset/crawler.sqlite3'); c.execute(\"UPDATE pages SET status='queued',last_error=NULL WHERE status='error'\"); c.execute(\"UPDATE media SET status='queued',last_error=NULL WHERE status='error'\"); c.commit()"
-```
-
-## Output layout
-
-```text
-VSL_Dataset/
-├── crawler.sqlite3
-├── crawler.log
-├── vsl_metadata.jsonl
-├── vsl_metadata.csv
-├── media_manifest.csv
-├── crawl_summary.json
-└── media/
-    ├── image/
-    ├── video/
-    ├── audio/
-    └── tmp/
-```
-
-## Research-quality checks before training
-
-1. Manually verify that every media item matches its gloss. A detail page may contain an incorrectly titled or mismatched embed.
-2. Preserve regional variants as separate records; do not merge by Vietnamese word alone.
-3. Distinguish a word-level gloss from phrases, songs, and alphabet/fingerspelling pages.
-4. Track signer identity only when the source explicitly provides it; never infer signer identity from appearance.
-5. Deduplicate exact files by SHA-256, but do not assume visually similar videos are duplicates.
-6. Split by signer/source/session where possible. Randomly splitting frames from one video creates severe leakage.
-7. Keep the original source URL and license/permission evidence for every sample.
-8. The crawler's `gloss_candidate` is only a candidate label and requires quality control.
-
-## Known limitation
-
-The website may render some content dynamically or use third-party embedded players. This script extracts what is present in the returned HTML. If a page loads content only through JavaScript, inspect the page's public network/API documentation or ask the site owner for an authorized data export; do not reverse-engineer or bypass access controls.
+- Recognition is limited to the checkpoint's 420 isolated-sign classes.
+- Text-to-Sign concatenates real clips; it is not a generative avatar or sentence-level signing model.
+- Webcam behavior has not been benchmarked on every browser/camera combination.
+- No credentials, datasets, local environments, caches, or generated demo videos are part of this release.

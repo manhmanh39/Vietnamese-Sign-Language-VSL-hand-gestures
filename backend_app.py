@@ -1,0 +1,1058 @@
+#!/usr/bin/env python3
+"""
+backend_app.py
+Unified Flask Backend API for Full-Stack Vietnamese Sign Language (VSL) Demo:
+  1. Video-to-Text (isolated clip & continuous sliding-window)
+  2. Text-to-Video / AI Skeleton Avatar (honest 420-gloss dataset lookup + ffmpeg/OpenCV rendering)
+  3. Real-time Webcam Inference (browser getUserMedia frame-batch streaming + local /dev/video check)
+  4. Serves the Frontend web application from frontend/
+"""
+
+import base64
+import json
+import os
+import re
+import subprocess
+import tempfile
+import time
+import uuid
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import cv2
+import mediapipe as mp
+import numpy as np
+import pandas as pd
+import torch
+import torch.nn.functional as F
+from flask import Flask, jsonify, request, send_from_directory
+
+import sys
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+
+from train_sign_recognition_model import TransferVSLClassifier, sample_video_frames
+from train_skeleton_stgcn_v2 import AnatomicalSTGCN, normalize_and_enrich_skeleton
+from train_skeleton_stgcn_dg import augment_and_normalize
+from train_pose_temporal_transformer import PoseTemporalTCN
+from train_pose_temporal_uniform_v4 import uniform_normalize
+from src.models.fusion.fusion import CrossModalFusionVSL
+from grammar_engine import VSLGrammarEngine
+from webcam_streaming import WebcamPoseSessionCache, WebcamStreamSmoother
+
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
+RGB_CKPT_PATH = ROOT / "checkpoints_combined_resnet50" / "sign_model_best.pt"
+# The Spatial-DG checkpoint is the strongest verified signer-independent
+# recognizer in this repository.  Keep the v2 path only as a compatibility
+# fallback for installations that have not yet copied the selected checkpoint.
+STGCN_SPATIAL_CKPT_PATH = ROOT / "checkpoints_skeleton" / "stgcn_dg_best_spatial_seed42_best.pt"
+STGCN_V2_CKPT_PATH = ROOT / "checkpoints_skeleton" / "skeleton_stgcn_v2_best.pt"
+STGCN_ENSEMBLE_CKPT_PATHS = [
+    ROOT / "checkpoints_phase5a2" / f"phase5a2_C2_bal_softmax_ls005_seed{seed}_best.pt"
+    for seed in (42, 123, 2024)
+]
+TCN_ENSEMBLE_CKPT_PATHS = [
+    ROOT / "checkpoints_temporal_transformer" / "tcn" / f"pose_temporal_tcn_seed{seed}_best.pt"
+    for seed in (42, 123, 2024)
+]
+UNIFORM_POSE_TCN_CKPT_PATHS = [
+    ROOT / "research_checkpoints" / "pose_temporal_uniform_v4" / f"pose_temporal_uniform_v4_seed{seed}_best.pt"
+    for seed in (42, 123)
+]
+FUSION_CKPT_PATH = ROOT / "checkpoints_fusion" / "fusion_viesign10k_best.pt"
+ISLR_MANIFEST_PATH = ROOT / "data" / "processed" / "islr_manifest.csv"
+SKEL_MANIFEST_PATH = ROOT / "data" / "processed" / "skeleton_viesign10k" / "skeleton_viesign10k_manifest.csv"
+WEBCAM_CALIBRATION_PATH = ROOT / "research_reports" / "webcam_confidence_calibration.json"
+FRONTEND_DIR = ROOT / "frontend"
+STATIC_OUT_DIR = FRONTEND_DIR / "static"
+STATIC_OUT_DIR.mkdir(parents=True, exist_ok=True)
+
+CONFIDENCE_THRESHOLD = 0.30
+RGB_ENSEMBLE_WEIGHT = 0.60
+RGB_TCN_WEIGHT = 0.75
+UNIFORM_RGB_WEIGHT = 0.60
+UNIFORM_POSE_WEIGHT = 0.40
+MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32).reshape(1, 1, 3)
+STD = np.array([0.229, 0.224, 0.225], dtype=np.float32).reshape(1, 1, 3)
+
+# Skeleton connections for 2D AI Avatar rendering (MediaPipe 75 landmarks)
+POSE_EDGES = [
+    (11, 12), (11, 13), (13, 15), (12, 14), (14, 16),
+    (11, 23), (12, 24), (23, 24), (0, 11), (0, 12),
+]
+HAND_EDGES = [
+    (0, 1), (1, 2), (2, 3), (3, 4),
+    (0, 5), (5, 6), (6, 7), (7, 8),
+    (0, 9), (9, 10), (10, 11), (11, 12),
+    (0, 13), (13, 14), (14, 15), (15, 16),
+    (0, 17), (17, 18), (18, 19), (19, 20),
+    (5, 9), (9, 13), (13, 17),
+]
+
+
+class VSLBackendService:
+    """Manages checkpoints, MediaPipe extractor, dataset gloss-to-media index, and inference."""
+
+    def __init__(
+        self,
+        rgb_ckpt_path: Path = RGB_CKPT_PATH,
+        fusion_ckpt_path: Path = FUSION_CKPT_PATH,
+        device: Optional[str] = None,
+    ):
+        self.device = torch.device(device or ("cuda:0" if torch.cuda.is_available() else "cpu"))
+        self.grammar = VSLGrammarEngine()
+
+        if not rgb_ckpt_path.exists():
+            raise FileNotFoundError(f"RGB checkpoint not found: {rgb_ckpt_path}")
+
+        ckpt = torch.load(rgb_ckpt_path, map_location="cpu", weights_only=False)
+        self.num_classes = int(ckpt["num_classes"])
+        self.hidden_dim = int(ckpt.get("hidden_dim", 256))
+        self.backbone = ckpt.get("backbone", "resnet50")
+        self.frame_size = int(ckpt.get("frame_size", 224))
+        self.num_frames = int(ckpt.get("num_frames", 16))
+        self.pose_seq_len = 32
+        self.confidence_calibration = {
+            "rgb": {"temperature": 1.0, "threshold": CONFIDENCE_THRESHOLD},
+            "uniform_pose_tcn": {"temperature": 1.0, "threshold": CONFIDENCE_THRESHOLD},
+            "uniform_pose_rgb_ensemble": {"temperature": 1.0, "threshold": CONFIDENCE_THRESHOLD},
+            "rgb_pose_tcn_ensemble": {"temperature": 1.0, "threshold": CONFIDENCE_THRESHOLD},
+            "fusion": {"temperature": 1.0, "threshold": CONFIDENCE_THRESHOLD},
+            "late_fusion": {"temperature": 1.0, "threshold": CONFIDENCE_THRESHOLD},
+        }
+        if WEBCAM_CALIBRATION_PATH.exists():
+            calibration = json.loads(WEBCAM_CALIBRATION_PATH.read_text(encoding="utf-8"))
+            for model_name, values in calibration.get("models", {}).items():
+                temperature = float(values["temperature"])
+                threshold = float(values["threshold"])
+                if temperature <= 0.0 or not 0.0 <= threshold <= 1.0:
+                    raise ValueError(f"Invalid webcam calibration for model {model_name}.")
+                self.confidence_calibration[model_name] = {
+                    "temperature": temperature,
+                    "threshold": threshold,
+                }
+        self.class_to_idx: Dict[str, int] = ckpt["class_to_idx"]
+        self.idx_to_class: Dict[int, str] = {int(v): k for k, v in self.class_to_idx.items()}
+
+        self.rgb_model = TransferVSLClassifier(
+            num_classes=self.num_classes,
+            hidden_dim=self.hidden_dim,
+            dropout=0.0,
+            backbone=self.backbone,
+        )
+        self.rgb_model.load_state_dict({k: v.float() for k, v in ckpt["model_state_dict"].items()})
+        self.rgb_model.to(self.device).eval()
+
+        # Optional Fusion & AnatomicalSTGCN_v2 models
+        self.fusion_model: Optional[CrossModalFusionVSL] = None
+        if fusion_ckpt_path.exists():
+            f_ckpt = torch.load(fusion_ckpt_path, map_location="cpu", weights_only=False)
+            self.fusion_model = CrossModalFusionVSL(num_classes=self.num_classes)
+            self.fusion_model.load_state_dict({k: v.float() for k, v in f_ckpt["model_state_dict"].items()})
+            self.fusion_model.to(self.device).eval()
+
+        self.stgcn_v2_model: Optional[AnatomicalSTGCN] = None
+        self.stgcn_ensemble_models: List[AnatomicalSTGCN] = []
+        self.skeleton_checkpoint = STGCN_SPATIAL_CKPT_PATH if STGCN_SPATIAL_CKPT_PATH.exists() else STGCN_V2_CKPT_PATH
+        if all(path.exists() for path in STGCN_ENSEMBLE_CKPT_PATHS):
+            for path in STGCN_ENSEMBLE_CKPT_PATHS:
+                s_ckpt = torch.load(path, map_location="cpu", weights_only=False)
+                model = AnatomicalSTGCN(num_classes=self.num_classes, in_channels=7)
+                model.load_state_dict({k: v.float() for k, v in s_ckpt["model_state_dict"].items()})
+                self.stgcn_ensemble_models.append(model.to(self.device).eval())
+            self.stgcn_v2_model = self.stgcn_ensemble_models[0]
+            self.skeleton_checkpoint = STGCN_ENSEMBLE_CKPT_PATHS[0]
+        elif self.skeleton_checkpoint.exists():
+            s_ckpt = torch.load(self.skeleton_checkpoint, map_location="cpu", weights_only=False)
+            self.stgcn_v2_model = AnatomicalSTGCN(num_classes=self.num_classes, in_channels=7)
+            self.stgcn_v2_model.load_state_dict({k: v.float() for k, v in s_ckpt["model_state_dict"].items()})
+            self.stgcn_v2_model.to(self.device).eval()
+
+        self.uniform_pose_tcn_models: List[PoseTemporalTCN] = []
+        self.temporal_tcn_models: List[PoseTemporalTCN] = []
+        if all(path.exists() for path in UNIFORM_POSE_TCN_CKPT_PATHS):
+            for path in UNIFORM_POSE_TCN_CKPT_PATHS:
+                tcn_ckpt = torch.load(path, map_location="cpu", weights_only=False)
+                model = PoseTemporalTCN(num_classes=self.num_classes)
+                model.load_state_dict(tcn_ckpt["model_state_dict"])
+                self.uniform_pose_tcn_models.append(model.to(self.device).eval())
+            self.skeleton_checkpoint = UNIFORM_POSE_TCN_CKPT_PATHS[0]
+        elif all(path.exists() for path in TCN_ENSEMBLE_CKPT_PATHS):
+            for path in TCN_ENSEMBLE_CKPT_PATHS:
+                tcn_ckpt = torch.load(path, map_location="cpu", weights_only=False)
+                model = PoseTemporalTCN(num_classes=self.num_classes)
+                model.load_state_dict(tcn_ckpt["model_state_dict"])
+                self.temporal_tcn_models.append(model.to(self.device).eval())
+            self.skeleton_checkpoint = TCN_ENSEMBLE_CKPT_PATHS[0]
+
+        self._holistic = None
+        self.gloss_media = self._build_gloss_media_index()
+
+    @staticmethod
+    def _create_holistic():
+        return mp.solutions.holistic.Holistic(
+            static_image_mode=False,
+            model_complexity=2,
+            enable_segmentation=False,
+            refine_face_landmarks=False,
+            min_detection_confidence=0.5,
+            min_tracking_confidence=0.5,
+        )
+
+    @property
+    def holistic(self):
+        if self._holistic is None:
+            self._holistic = self._create_holistic()
+        return self._holistic
+
+    def _reset_holistic(self) -> None:
+        if self._holistic is not None:
+            self._holistic.close()
+            self._holistic = None
+
+    @staticmethod
+    def _close_holistic_tracker(tracker) -> None:
+        tracker.close()
+
+    @staticmethod
+    def _extract_keypoints(tracker, rgb: np.ndarray) -> np.ndarray:
+        res = tracker.process(rgb)
+        kp = np.zeros((75, 3), dtype=np.float32)
+        if res.pose_landmarks:
+            for i, lm in enumerate(res.pose_landmarks.landmark[:33]):
+                kp[i] = (lm.x, lm.y, getattr(lm, "visibility", 1.0))
+        if res.left_hand_landmarks:
+            for i, lm in enumerate(res.left_hand_landmarks.landmark[:21]):
+                kp[33 + i] = (lm.x, lm.y, getattr(lm, "visibility", 1.0))
+        if res.right_hand_landmarks:
+            for i, lm in enumerate(res.right_hand_landmarks.landmark[:21]):
+                kp[54 + i] = (lm.x, lm.y, getattr(lm, "visibility", 1.0))
+        return kp
+
+    def _build_gloss_media_index(self) -> Dict[str, Dict[str, str]]:
+        index: Dict[str, Dict[str, str]] = {}
+        if not ISLR_MANIFEST_PATH.exists():
+            return index
+        rgb_df = pd.read_csv(ISLR_MANIFEST_PATH)
+        skel_map = {}
+        if SKEL_MANIFEST_PATH.exists():
+            s_df = pd.read_csv(SKEL_MANIFEST_PATH)
+            skel_map = dict(zip(s_df["sample_id"], s_df["skeleton_path"]))
+
+        for _, row in rgb_df.iterrows():
+            gloss = str(row.get("gloss_sequence", "")).strip().lower()
+            v_rel = str(row.get("video_path", "")).strip()
+            sid = str(row.get("sample_id", "")).strip()
+            s_rel = skel_map.get(sid, "")
+            if not gloss or gloss in index:
+                continue
+            v_abs = ROOT / v_rel
+            if v_abs.exists():
+                index[gloss] = {
+                    "video_path": str(v_abs),
+                    "skeleton_path": str(ROOT / s_rel) if s_rel and (ROOT / s_rel).exists() else "",
+                    "sample_id": sid,
+                }
+        return index
+
+    def _frames_to_rgb_tensor(self, frames_rgb: np.ndarray) -> torch.Tensor:
+        if len(frames_rgb) == 0:
+            raise ValueError("At least one RGB frame is required.")
+        if len(frames_rgb) != self.num_frames:
+            indices = np.linspace(0, len(frames_rgb) - 1, self.num_frames).round().astype(int)
+            frames_rgb = frames_rgb[indices]
+        prepared = []
+        for frame in frames_rgb:
+            height, width = frame.shape[:2]
+            side = min(height, width)
+            top = (height - side) // 2
+            left = (width - side) // 2
+            cropped = frame[top:top + side, left:left + side]
+            prepared.append(cv2.resize(cropped, (self.frame_size, self.frame_size)))
+        frames = np.stack(prepared).astype(np.float32) / 255.0
+        norm = (frames - MEAN) / STD
+        return torch.from_numpy(norm).permute(0, 3, 1, 2).unsqueeze(0).to(self.device)
+
+    def _frames_to_skel_tensor(
+        self,
+        frames_rgb: np.ndarray,
+        seq_len: int = 32,
+        preserve_sequence: bool = False,
+    ) -> torch.Tensor:
+        seq = []
+        frames_to_process = frames_rgb if preserve_sequence else frames_rgb[:seq_len]
+        for rgb in frames_to_process:
+            seq.append(self._extract_keypoints(self.holistic, rgb))
+        arr = np.stack(seq) if seq else np.zeros((1, 75, 3), dtype=np.float32)
+        if not preserve_sequence:
+            if arr.shape[0] < seq_len:
+                pad = np.zeros((seq_len - arr.shape[0], 75, 3), dtype=np.float32)
+                arr = np.concatenate([arr, pad], axis=0)
+            else:
+                arr = arr[:seq_len]
+        return torch.from_numpy(arr).unsqueeze(0).to(self.device)
+
+    def _sample_pose_video_frames(self, video_path: str) -> np.ndarray:
+        capture = cv2.VideoCapture(video_path)
+        if not capture.isOpened():
+            capture.release()
+            raise ValueError(f"Could not open video for pose extraction: {video_path}")
+        frames = []
+        frame_index = 0
+        while True:
+            ok, frame = capture.read()
+            if not ok or frame is None:
+                break
+            if frame_index % 5 == 0:
+                frames.append(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+            frame_index += 1
+        capture.release()
+        if not frames:
+            raise ValueError("Video does not contain decodable frames for pose extraction.")
+        return np.stack(frames)
+
+    def predict_from_rgb_frames(
+        self,
+        frames_rgb: np.ndarray,
+        model_type: str = "spatial_dg",
+        include_scores: bool = False,
+        pose_frames_rgb: Optional[np.ndarray] = None,
+        pose_keypoints: Optional[np.ndarray] = None,
+    ) -> Dict:
+        t0 = time.perf_counter()
+        rgb_tensor = (
+            None if model_type == "pose" else self._frames_to_rgb_tensor(frames_rgb)
+        )
+        pose_frames_rgb = frames_rgb if pose_frames_rgb is None else pose_frames_rgb
+        used_model = "rgb"
+        preprocessing_done = time.perf_counter()
+        with torch.no_grad():
+            if model_type == "pose":
+                if not self.uniform_pose_tcn_models:
+                    raise FileNotFoundError("Uniform-pose TCN checkpoints are not loaded.")
+                raw_kp = (
+                    np.asarray(pose_keypoints, dtype=np.float32)
+                    if pose_keypoints is not None
+                    else self._frames_to_skel_tensor(
+                        pose_frames_rgb, preserve_sequence=True
+                    ).squeeze(0).cpu().numpy()
+                )
+                enriched = uniform_normalize(raw_kp, seq_len=self.pose_seq_len)
+                skel_in = torch.from_numpy(enriched).unsqueeze(0).to(self.device)
+                preprocessing_done = time.perf_counter()
+                logits = torch.stack(
+                    [model(skel_in) for model in self.uniform_pose_tcn_models]
+                ).mean(0)
+                probs = F.softmax(logits, dim=1)[0].cpu().numpy()
+                used_model = "uniform_pose_tcn"
+            elif model_type == "late_fusion":
+                if self.stgcn_v2_model is None:
+                    raise FileNotFoundError("AnatomicalSTGCN_v2 checkpoint is not loaded.")
+                assert rgb_tensor is not None
+                raw_kp = (
+                    np.asarray(pose_keypoints, dtype=np.float32)
+                    if pose_keypoints is not None
+                    else self._frames_to_skel_tensor(pose_frames_rgb).squeeze(0).cpu().numpy()
+                )
+                enriched = normalize_and_enrich_skeleton(raw_kp, seq_len=32, is_train=False)
+                skel_in = torch.from_numpy(enriched).unsqueeze(0).to(self.device)
+                preprocessing_done = time.perf_counter()
+                p_rgb = F.softmax(self.rgb_model(rgb_tensor), dim=1)
+                p_skel = F.softmax(self.stgcn_v2_model(skel_in), dim=1)
+                probs = (0.7 * p_rgb + 0.3 * p_skel)[0].cpu().numpy()
+                used_model = "late_fusion"
+            elif model_type in ("stgcn_v2", "spatial_dg"):
+                if (
+                    self.stgcn_v2_model is None
+                    and not self.temporal_tcn_models
+                    and not self.uniform_pose_tcn_models
+                ):
+                    raise FileNotFoundError("AnatomicalSTGCN_v2 checkpoint is not loaded.")
+                raw_kp = (
+                    np.asarray(pose_keypoints, dtype=np.float32)
+                    if pose_keypoints is not None
+                    else self._frames_to_skel_tensor(
+                        pose_frames_rgb,
+                        preserve_sequence=bool(self.uniform_pose_tcn_models),
+                    ).squeeze(0).cpu().numpy()
+                )
+                if self.uniform_pose_tcn_models:
+                    enriched = uniform_normalize(raw_kp, seq_len=self.pose_seq_len)
+                    skel_in = torch.from_numpy(enriched).unsqueeze(0).to(self.device)
+                    preprocessing_done = time.perf_counter()
+                    logits = torch.stack(
+                        [model(skel_in) for model in self.uniform_pose_tcn_models]
+                    ).mean(0)
+                    assert rgb_tensor is not None
+                    p_rgb = F.softmax(self.rgb_model(rgb_tensor), dim=1)
+                    p_pose = F.softmax(logits, dim=1)
+                    probs = (
+                        UNIFORM_RGB_WEIGHT * p_rgb + UNIFORM_POSE_WEIGHT * p_pose
+                    )[0].cpu().numpy()
+                    used_model = "uniform_pose_rgb_ensemble"
+                else:
+                    if self.temporal_tcn_models or self.stgcn_ensemble_models or self.skeleton_checkpoint == STGCN_SPATIAL_CKPT_PATH:
+                        enriched = augment_and_normalize(
+                            raw_kp, seq_len=self.pose_seq_len, is_train=False, aug_mode="none"
+                        )
+                    else:
+                        enriched = normalize_and_enrich_skeleton(
+                            raw_kp, seq_len=self.pose_seq_len, is_train=False
+                        )
+                    skel_in = torch.from_numpy(enriched).unsqueeze(0).to(self.device)
+                    preprocessing_done = time.perf_counter()
+                    if self.temporal_tcn_models:
+                        logits = torch.stack([model(skel_in) for model in self.temporal_tcn_models]).mean(0)
+                        assert rgb_tensor is not None
+                        p_rgb = F.softmax(self.rgb_model(rgb_tensor), dim=1)
+                        p_tcn = F.softmax(logits, dim=1)
+                        probs = (RGB_TCN_WEIGHT * p_rgb + (1.0 - RGB_TCN_WEIGHT) * p_tcn)[0].cpu().numpy()
+                        used_model = "rgb_pose_tcn_ensemble"
+                    else:
+                        models = self.stgcn_ensemble_models or [self.stgcn_v2_model]
+                        logits = torch.stack([model(skel_in) for model in models]).mean(0)
+                        if self.stgcn_ensemble_models:
+                            assert rgb_tensor is not None
+                            p_rgb = F.softmax(self.rgb_model(rgb_tensor), dim=1)
+                            p_skel = F.softmax(logits, dim=1)
+                            probs = (RGB_ENSEMBLE_WEIGHT * p_rgb + (1.0 - RGB_ENSEMBLE_WEIGHT) * p_skel)[0].cpu().numpy()
+                            used_model = "rgb_stgcn_ensemble"
+                        else:
+                            probs = F.softmax(logits, dim=1)[0].cpu().numpy()
+                            used_model = "spatial_dg" if self.skeleton_checkpoint == STGCN_SPATIAL_CKPT_PATH else "stgcn_v2"
+            elif model_type == "fusion":
+                if self.fusion_model is None:
+                    raise FileNotFoundError("Fusion checkpoint is not loaded.")
+                assert rgb_tensor is not None
+                skel_tensor = (
+                    torch.from_numpy(np.asarray(pose_keypoints, dtype=np.float32))
+                    .unsqueeze(0)
+                    .to(self.device)
+                    if pose_keypoints is not None
+                    else self._frames_to_skel_tensor(pose_frames_rgb)
+                )
+                preprocessing_done = time.perf_counter()
+                logits = self.fusion_model(rgb_tensor, skel_tensor)
+                probs = F.softmax(logits, dim=1)[0].cpu().numpy()
+                used_model = "fusion"
+            else:
+                preprocessing_done = time.perf_counter()
+                assert rgb_tensor is not None
+                logits = self.rgb_model(rgb_tensor)
+                probs = F.softmax(logits, dim=1)[0].cpu().numpy()
+
+        if self.device.type == "cuda":
+            torch.cuda.synchronize(self.device)
+        finished = time.perf_counter()
+        raw_probs = probs.copy()
+        calibration = self.confidence_calibration.get(
+            used_model,
+            {"temperature": 1.0, "threshold": CONFIDENCE_THRESHOLD},
+        )
+        temperature = float(calibration["temperature"])
+        log_probs = np.log(np.clip(probs, 1e-12, 1.0)) / temperature
+        log_probs -= log_probs.max()
+        probs = np.exp(log_probs)
+        probs /= probs.sum()
+        top5_idx = probs.argsort()[-5:][::-1]
+        top1_idx = int(top5_idx[0])
+        top1_conf = round(float(probs[top1_idx]), 4)
+        raw_top1_conf = round(float(raw_probs[top1_idx]), 4)
+        top1_gloss = self.idx_to_class[top1_idx]
+        top5 = [
+            {"gloss": self.idx_to_class[int(i)], "confidence": round(float(probs[i]), 4)}
+            for i in top5_idx
+        ]
+        trans = self.grammar.transform_detailed([top1_gloss])
+        latency_ms = round((finished - t0) * 1000.0, 2)
+        result = {
+            "status": "recognized" if top1_conf >= float(calibration["threshold"]) else "uncertain",
+            "gloss": top1_gloss,
+            "confidence": top1_conf,
+            "raw_confidence": raw_top1_conf,
+            "calibration_temperature": temperature,
+            "abstention_threshold": float(calibration["threshold"]),
+            "vietnamese": trans["text"],
+            "top3": top5[:3],
+            "top5": top5,
+            "latency_ms": latency_ms,
+            "preprocessing_latency_ms": round((preprocessing_done - t0) * 1000.0, 2),
+            "model_inference_latency_ms": round((finished - preprocessing_done) * 1000.0, 2),
+            "model_used": used_model,
+        }
+        if include_scores:
+            result["class_probabilities"] = probs.astype(float).tolist()
+            result["raw_class_probabilities"] = raw_probs.astype(float).tolist()
+        return result
+
+    def predict_video_file(self, video_path: str, model_type: str = "spatial_dg") -> Dict:
+        frames = sample_video_frames(video_path, num_frames=self.num_frames, frame_size=self.frame_size, is_train=False)
+        if frames is None or len(frames) == 0 or np.all(frames == 0):
+            raise ValueError("Video không hợp lệ hoặc không thể đọc khung hình.")
+        uses_landmarks = model_type in ("late_fusion", "stgcn_v2", "spatial_dg", "fusion", "pose")
+        if not uses_landmarks:
+            return self.predict_from_rgb_frames(frames, model_type=model_type)
+        pose_frames = self._sample_pose_video_frames(video_path)
+        self._reset_holistic()
+        try:
+            return self.predict_from_rgb_frames(
+                frames, model_type=model_type, pose_frames_rgb=pose_frames
+            )
+        finally:
+            self._reset_holistic()
+
+    def decode_continuous_file(self, video_path: str, window_size: int = 16, stride: int = 8) -> Dict:
+        t0 = time.time()
+        cap = cv2.VideoCapture(video_path)
+        if not cap.isOpened():
+            raise ValueError("Không thể mở tệp video.")
+        fps = float(cap.get(cv2.CAP_PROP_FPS) or 25.0)
+        frames = []
+        while True:
+            ret, frame = cap.read()
+            if not ret or frame is None:
+                break
+            rgb = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), (self.frame_size, self.frame_size))
+            frames.append(rgb)
+        cap.release()
+        if len(frames) < 4:
+            raise ValueError("Video quá ngắn hoặc không có khung hình hợp lệ.")
+        while len(frames) < window_size:
+            frames.append(frames[-1])
+
+        segments = []
+        last_gloss = None
+        for start in range(0, len(frames) - window_size + 1, stride):
+            win = np.stack(frames[start:start + window_size])
+            pred = self.predict_from_rgb_frames(win, model_type="spatial_dg")
+            if pred["confidence"] >= 0.15 and pred["gloss"] != last_gloss:
+                segments.append({
+                    "gloss": pred["gloss"],
+                    "confidence": pred["confidence"],
+                    "start_sec": round(start / fps, 2),
+                    "end_sec": round((start + window_size) / fps, 2),
+                })
+                last_gloss = pred["gloss"]
+
+        gloss_seq = [s["gloss"] for s in segments]
+        if not gloss_seq:
+            # Fallback to single-clip prediction on whole video
+            single = self.predict_video_file(video_path, model_type="spatial_dg")
+            gloss_seq = [single["gloss"]]
+            segments = [{"gloss": single["gloss"], "confidence": single["confidence"], "start_sec": 0.0, "end_sec": round(len(frames) / fps, 2)}]
+
+        trans = self.grammar.transform_detailed(gloss_seq)
+        return {
+            "status": "recognized",
+            "detected_segments": segments,
+            "decoded_gloss_sequence": gloss_seq,
+            "vietnamese": trans["text"],
+            "latency_ms": round((time.time() - t0) * 1000.0, 2),
+            "model_used": "spatial_dg",
+        }
+
+    def match_text_to_glosses(self, text: str) -> Tuple[List[str], List[str]]:
+        """Greedy longest-phrase matching against the 420-class dataset glosses."""
+        clean = re.sub(r"[^\w\s]", " ", text.lower())
+        words = [w for w in clean.split() if w]
+        matched, unmatched = [], []
+        i = 0
+        max_ngram = 4
+        while i < len(words):
+            found = None
+            for n in range(min(max_ngram, len(words) - i), 0, -1):
+                cand = " ".join(words[i:i + n])
+                if cand in self.gloss_media:
+                    found = cand
+                    i += n
+                    break
+            if found:
+                matched.append(found)
+            else:
+                unmatched.append(words[i])
+                i += 1
+        return matched, unmatched
+
+    def render_text_to_video(self, text: str, mode: str = "video") -> Dict:
+        matched, unmatched = self.match_text_to_glosses(text)
+        if not matched:
+            return {
+                "status": "no_match",
+                "matched_glosses": [],
+                "unmatched_tokens": unmatched,
+                "video_url": None,
+                "mode": mode,
+                "limitation_note": (
+                    "Không có từ/cụm từ nào trong câu khớp với 420 gloss hiện có trong VieSign-10K. "
+                    "Hệ thống chỉ ghép được video/avatar cho các gloss có dữ liệu thật."
+                ),
+            }
+
+        out_name = f"t2v_{mode}_{uuid.uuid4().hex[:10]}.mp4"
+        out_path = STATIC_OUT_DIR / out_name
+
+        if mode == "avatar":
+            self._render_skeleton_avatar_mp4(matched, out_path)
+        else:
+            self._concat_real_clips_mp4(matched, out_path)
+
+        note = None
+        if unmatched:
+            note = (
+                f"Đã hiển thị {len(matched)} gloss có dữ liệu ({', '.join(matched)}). "
+                f"Các từ ngoài từ điển 420 gloss chưa thể render: {', '.join(unmatched)}."
+            )
+        return {
+            "status": "ok" if not unmatched else "partial",
+            "matched_glosses": matched,
+            "unmatched_tokens": unmatched,
+            "video_url": f"/static/{out_name}",
+            "mode": mode,
+            "limitation_note": note,
+        }
+
+    def _concat_real_clips_mp4(self, glosses: List[str], out_path: Path) -> None:
+        temp_segments = []
+        try:
+            for g in glosses:
+                src = self.gloss_media[g]["video_path"]
+                seg = Path(tempfile.gettempdir()) / f"seg_{uuid.uuid4().hex[:8]}.mp4"
+                cmd = [
+                    "ffmpeg", "-y", "-i", src,
+                    "-vf", "scale=480:480:force_original_aspect_ratio=decrease,pad=480:480:(ow-iw)/2:(oh-ih)/2,fps=25",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-an",
+                    str(seg),
+                ]
+                subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                temp_segments.append(seg)
+
+            list_file = Path(tempfile.gettempdir()) / f"concat_{uuid.uuid4().hex[:8]}.txt"
+            list_file.write_text("\n".join(f"file '{s}'" for s in temp_segments), encoding="utf-8")
+            cmd_concat = [
+                "ffmpeg", "-y", "-f", "concat", "-safe", "0",
+                "-i", str(list_file), "-c", "copy", str(out_path),
+            ]
+            subprocess.run(cmd_concat, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            list_file.unlink(missing_ok=True)
+        finally:
+            for s in temp_segments:
+                s.unlink(missing_ok=True)
+
+    def _render_skeleton_avatar_mp4(self, glosses: List[str], out_path: Path) -> None:
+        raw_avi = Path(tempfile.gettempdir()) / f"avatar_{uuid.uuid4().hex[:8]}.mp4"
+        w, h = 480, 480
+        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+        writer = cv2.VideoWriter(str(raw_avi), fourcc, 12.0, (w, h))
+        try:
+            for g in glosses:
+                s_path = self.gloss_media[g].get("skeleton_path", "")
+                if not s_path or not Path(s_path).exists():
+                    continue
+                kp_seq = np.load(s_path)["keypoints"]  # (T, 75, 3)
+                for frame_kp in kp_seq:
+                    canvas = np.full((h, w, 3), (18, 24, 38), dtype=np.uint8)
+                    # Draw pose
+                    for a, b in POSE_EDGES:
+                        if frame_kp[a, 2] > 0.1 and frame_kp[b, 2] > 0.1:
+                            p1 = (int(frame_kp[a, 0] * w), int(frame_kp[a, 1] * h))
+                            p2 = (int(frame_kp[b, 0] * w), int(frame_kp[b, 1] * h))
+                            cv2.line(canvas, p1, p2, (100, 180, 255), 3)
+                    # Draw left hand (33..53) & right hand (54..74)
+                    for offset, color in [(33, (80, 230, 160)), (54, (255, 160, 80))]:
+                        for a, b in HAND_EDGES:
+                            pa, pb = frame_kp[offset + a], frame_kp[offset + b]
+                            if (pa[0] > 0 or pa[1] > 0) and (pb[0] > 0 or pb[1] > 0):
+                                p1 = (int(pa[0] * w), int(pa[1] * h))
+                                p2 = (int(pb[0] * w), int(pb[1] * h))
+                                cv2.line(canvas, p1, p2, color, 2)
+                                cv2.circle(canvas, p1, 3, (255, 255, 255), -1)
+                    cv2.putText(canvas, f"GLOSS: {g.upper()}", (16, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (240, 240, 240), 2)
+                    writer.write(canvas)
+        finally:
+            writer.release()
+
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", str(raw_avi), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(out_path)],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        raw_avi.unlink(missing_ok=True)
+
+
+def create_app(service: Optional[VSLBackendService] = None) -> Flask:
+    app = Flask(__name__, static_folder=str(FRONTEND_DIR), static_url_path="")
+    svc = service or VSLBackendService()
+    stream_smoother = WebcamStreamSmoother(confidence_threshold=CONFIDENCE_THRESHOLD)
+    stream_pose_cache = (
+        WebcamPoseSessionCache(
+            svc._create_holistic,
+            svc._extract_keypoints,
+            svc._close_holistic_tracker,
+        )
+        if isinstance(svc, VSLBackendService)
+        else None
+    )
+
+    def decode_webcam_frames(raw_frames: object, max_frames: int = 64) -> np.ndarray:
+        if not isinstance(raw_frames, list) or not raw_frames:
+            raise ValueError("Không có frame webcam hợp lệ.")
+        if len(raw_frames) > max_frames:
+            raise ValueError(f"Mỗi yêu cầu chỉ nhận tối đa {max_frames} frame.")
+        decoded = []
+        for item in raw_frames:
+            if not isinstance(item, str):
+                raise ValueError("Frame webcam phải là chuỗi base64 hợp lệ.")
+            if "," in item:
+                item = item.split(",", 1)[1]
+            try:
+                frame_bytes = base64.b64decode(item, validate=True)
+            except (base64.binascii.Error, ValueError) as exc:
+                raise ValueError("Frame webcam không phải base64 hợp lệ.") from exc
+            image = cv2.imdecode(np.frombuffer(frame_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+            if image is None:
+                raise ValueError("Không thể giải mã khung hình từ webcam.")
+            decoded.append(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+        return np.stack(decoded)
+
+    @app.after_request
+    def add_cors(resp):
+        resp.headers["Access-Control-Allow-Origin"] = "*"
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
+        return resp
+
+    @app.route("/")
+    def index():
+        return send_from_directory(FRONTEND_DIR, "index.html")
+
+    @app.route("/api/v1/health", methods=["GET"])
+    def health():
+        gpu_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
+        gpu_mem = round(torch.cuda.memory_allocated(0) / (1024 ** 2), 2) if torch.cuda.is_available() else 0.0
+        local_cam = False
+        try:
+            cap = cv2.VideoCapture(0)
+            local_cam = cap.isOpened()
+            cap.release()
+        except Exception:
+            local_cam = False
+        if svc.uniform_pose_tcn_models:
+            default_recognizer = "uniform_pose_rgb_ensemble"
+            skeleton_checkpoints = [
+                path.name for path in UNIFORM_POSE_TCN_CKPT_PATHS
+            ]
+        elif svc.temporal_tcn_models:
+            default_recognizer = "rgb_pose_tcn_ensemble"
+            skeleton_checkpoints = [str(path.name) for path in TCN_ENSEMBLE_CKPT_PATHS]
+        elif svc.stgcn_ensemble_models:
+            default_recognizer = "rgb_stgcn_ensemble"
+            skeleton_checkpoints = [str(path.name) for path in STGCN_ENSEMBLE_CKPT_PATHS]
+        else:
+            default_recognizer = "spatial_dg"
+            skeleton_checkpoints = [str(svc.skeleton_checkpoint.name)]
+        loaded_models = ["rgb", default_recognizer]
+        if svc.uniform_pose_tcn_models:
+            loaded_models.append("pose")
+        if svc.fusion_model is not None:
+            loaded_models.append("fusion")
+        return jsonify({
+            "status": "ok",
+            "device": str(svc.device),
+            "gpu_name": gpu_name,
+            "gpu_memory_allocated_mb": gpu_mem,
+            "gpu_peak_memory_allocated_mb": round(torch.cuda.max_memory_allocated(0) / (1024 ** 2), 2) if torch.cuda.is_available() else 0.0,
+            "num_classes": svc.num_classes,
+            "loaded_models": loaded_models,
+            "default_recognizer": default_recognizer,
+            "webcam_recognizer": "rgb",
+            "skeleton_checkpoint": str(svc.skeleton_checkpoint.name),
+            "skeleton_checkpoints": skeleton_checkpoints,
+            "mediapipe_version": mp.__version__,
+            "pose_input_frames": svc.pose_seq_len,
+            "rgb_input_frames": svc.num_frames,
+            "pose_landmark_order": "pose[0:33], left_hand[33:54], right_hand[54:75]",
+            "t2v_gloss_count": len(svc.gloss_media),
+            "local_webcam_available": local_cam,
+        })
+
+    @app.route("/api/v1/labels", methods=["GET"])
+    def labels():
+        all_labels = sorted(svc.class_to_idx.keys())
+        return jsonify({
+            "status": "ok",
+            "count": len(all_labels),
+            "labels": all_labels,
+            "t2v_available_count": len(svc.gloss_media),
+        })
+
+    def _extract_upload_bytes() -> bytes:
+        if "file" in request.files:
+            return request.files["file"].read()
+        if "video" in request.files:
+            return request.files["video"].read()
+        return request.get_data()
+
+    @app.route("/api/v1/recognize-clip", methods=["POST", "OPTIONS"])
+    def recognize_clip():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        video_bytes = _extract_upload_bytes()
+        if not video_bytes:
+            return jsonify({"status": "error", "error_code": "EMPTY_BODY", "message": "Không nhận được dữ liệu video."}), 400
+        model_type = request.args.get("model", "spatial_dg")
+        with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:
+            tmp.write(video_bytes)
+            tmp_path = tmp.name
+        try:
+            res = svc.predict_video_file(tmp_path, model_type=model_type)
+            return jsonify(res)
+        except ValueError as e:
+            return jsonify({"status": "error", "error_code": "INVALID_VIDEO", "message": str(e)}), 400
+        except FileNotFoundError as e:
+            return jsonify({"status": "error", "error_code": "MODEL_NOT_FOUND", "message": str(e)}), 404
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+
+    @app.route("/api/v1/decode-stream", methods=["POST", "OPTIONS"])
+    def decode_stream():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        video_bytes = _extract_upload_bytes()
+        if not video_bytes:
+            return jsonify({"status": "error", "error_code": "EMPTY_BODY", "message": "Không nhận được dữ liệu video."}), 400
+        with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:
+            tmp.write(video_bytes)
+            tmp_path = tmp.name
+        try:
+            res = svc.decode_continuous_file(tmp_path)
+            return jsonify(res)
+        except ValueError as e:
+            return jsonify({"status": "error", "error_code": "INVALID_VIDEO", "message": str(e)}), 400
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+
+    @app.route("/api/v1/text-to-sign", methods=["POST", "OPTIONS"])
+    def text_to_sign():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        data = request.get_json(silent=True) or {}
+        text = str(data.get("text", "")).strip()
+        mode = str(data.get("mode", "video")).strip().lower()
+        if mode not in ("video", "avatar"):
+            mode = "video"
+        if not text:
+            return jsonify({"status": "error", "message": "Vui lòng nhập văn bản tiếng Việt."}), 400
+        try:
+            res = svc.render_text_to_video(text, mode=mode)
+            return jsonify(res)
+        except Exception as e:
+            return jsonify({"status": "error", "message": f"Lỗi tạo video: {e}"}), 500
+
+    @app.route("/api/v1/webcam/predict-frames", methods=["POST", "OPTIONS"])
+    def webcam_predict_frames():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        data = request.get_json(silent=True) or {}
+        model_type = str(data.get("model", "rgb"))
+        reset_pose_tracker = bool(data.get("reset_pose_tracker", True))
+        if reset_pose_tracker:
+            svc._reset_holistic()
+        try:
+            frames_rgb = decode_webcam_frames(data.get("frames"))
+            raw_pose_frames = data.get("pose_frames")
+            pose_frames_rgb = (
+                decode_webcam_frames(raw_pose_frames, max_frames=256)
+                if raw_pose_frames is not None
+                else frames_rgb
+            )
+            requested_models = data.get("models")
+            if requested_models is not None:
+                supported_models = {
+                    "rgb", "pose", "spatial_dg", "stgcn_v2", "late_fusion", "fusion"
+                }
+                if (
+                    not isinstance(requested_models, list)
+                    or not requested_models
+                    or any(not isinstance(model, str) for model in requested_models)
+                ):
+                    raise ValueError("models must be a non-empty list of model names.")
+                models = list(dict.fromkeys(requested_models))
+                unsupported = set(models) - supported_models
+                if unsupported:
+                    raise ValueError(
+                        f"Unsupported models: {', '.join(sorted(unsupported))}."
+                    )
+
+                pose_models = set(models) - {"rgb"}
+                shared_pose_keypoints = None
+                pose_extraction_ms = 0.0
+                if pose_models:
+                    if not isinstance(svc, VSLBackendService):
+                        raise ValueError("Shared pose extraction is unavailable.")
+                    pose_started = time.perf_counter()
+                    shared_pose_keypoints = svc._frames_to_skel_tensor(
+                        pose_frames_rgb,
+                        preserve_sequence=bool(svc.uniform_pose_tcn_models),
+                    ).squeeze(0).cpu().numpy()
+                    pose_extraction_ms = (
+                        time.perf_counter() - pose_started
+                    ) * 1000.0
+
+                predictions = {}
+                for requested_model in models:
+                    if requested_model == "rgb":
+                        prediction = svc.predict_from_rgb_frames(
+                            frames_rgb,
+                            model_type=requested_model,
+                            include_scores=bool(data.get("include_scores", False)),
+                        )
+                    else:
+                        prediction = svc.predict_from_rgb_frames(
+                            frames_rgb,
+                            model_type=requested_model,
+                            include_scores=bool(data.get("include_scores", False)),
+                            pose_frames_rgb=pose_frames_rgb,
+                            pose_keypoints=shared_pose_keypoints,
+                        )
+                        prediction["pose_extraction_latency_ms"] = round(
+                            pose_extraction_ms, 2
+                        )
+                        prediction["preprocessing_latency_ms"] = round(
+                            float(prediction["preprocessing_latency_ms"])
+                            + pose_extraction_ms,
+                            2,
+                        )
+                        prediction["latency_ms"] = round(
+                            float(prediction["latency_ms"]) + pose_extraction_ms,
+                            2,
+                        )
+                    prediction["frames_received"] = len(frames_rgb)
+                    prediction["pose_frames_received"] = (
+                        len(pose_frames_rgb) if requested_model != "rgb" else 0
+                    )
+                    predictions[requested_model] = prediction
+                return jsonify({
+                    "status": "ok",
+                    "predictions": predictions,
+                    "frames_received": len(frames_rgb),
+                    "pose_frames_received": (
+                        len(pose_frames_rgb) if pose_models else 0
+                    ),
+                    "pose_extraction_latency_ms": round(pose_extraction_ms, 2),
+                })
+
+            res = svc.predict_from_rgb_frames(
+                frames_rgb,
+                model_type=model_type,
+                include_scores=bool(data.get("include_scores", False)),
+                pose_frames_rgb=pose_frames_rgb,
+            )
+            res["frames_received"] = len(frames_rgb)
+            res["pose_frames_received"] = len(pose_frames_rgb)
+            return jsonify(res)
+        except FileNotFoundError as e:
+            return jsonify({"status": "error", "message": str(e)}), 404
+        except ValueError as e:
+            return jsonify({"status": "error", "message": str(e)}), 400
+        finally:
+            if reset_pose_tracker:
+                svc._reset_holistic()
+
+    @app.route("/api/v1/webcam/stream", methods=["POST", "OPTIONS"])
+    def webcam_stream():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        data = request.get_json(silent=True) or {}
+        session_id = str(data.get("session_id", "")).strip()
+        if not session_id or len(session_id) > 128:
+            return jsonify({"status": "error", "message": "session_id không hợp lệ."}), 400
+        try:
+            frames_rgb = decode_webcam_frames(data.get("frames"))
+            model_type = str(data.get("model", "rgb"))
+            pose_keypoints = None
+            pose_frames_processed = 0
+            pose_extraction_ms = 0.0
+            if model_type in ("late_fusion", "stgcn_v2", "spatial_dg", "fusion", "pose"):
+                if stream_pose_cache is None:
+                    raise ValueError("Streaming pose extraction is unavailable.")
+                pose_started = time.perf_counter()
+                pose_keypoints, pose_frames_processed = stream_pose_cache.update(
+                    session_id, frames_rgb
+                )
+                pose_extraction_ms = (time.perf_counter() - pose_started) * 1000.0
+            route_started = time.perf_counter()
+            if pose_keypoints is not None:
+                prediction = svc.predict_from_rgb_frames(
+                    frames_rgb,
+                    model_type=model_type,
+                    pose_keypoints=pose_keypoints,
+                )
+            else:
+                prediction = svc.predict_from_rgb_frames(
+                    frames_rgb,
+                    model_type=model_type,
+                )
+            if pose_keypoints is not None:
+                prediction["pose_extraction_latency_ms"] = round(pose_extraction_ms, 2)
+                prediction["preprocessing_latency_ms"] = round(
+                    float(prediction["preprocessing_latency_ms"]) + pose_extraction_ms,
+                    2,
+                )
+                prediction["latency_ms"] = round(
+                    (time.perf_counter() - route_started + pose_extraction_ms / 1000.0)
+                    * 1000.0,
+                    2,
+                )
+            else:
+                prediction["pose_extraction_latency_ms"] = 0.0
+            prediction["pose_frames_processed"] = pose_frames_processed
+            smoothing = stream_smoother.update(session_id, prediction)
+            prediction["raw_gloss"] = prediction["gloss"]
+            prediction.update(smoothing)
+            prediction["gloss"] = smoothing["stable_gloss"] or prediction["raw_gloss"]
+            prediction["frames_received"] = len(frames_rgb)
+            return jsonify(prediction)
+        except FileNotFoundError as e:
+            return jsonify({"status": "error", "message": str(e)}), 404
+        except ValueError as e:
+            return jsonify({"status": "error", "message": str(e)}), 400
+
+    @app.route("/api/v1/webcam/stream/reset", methods=["POST", "OPTIONS"])
+    def webcam_stream_reset():
+        if request.method == "OPTIONS":
+            return ("", 204)
+        data = request.get_json(silent=True) or {}
+        session_id = str(data.get("session_id", "")).strip()
+        if not session_id or len(session_id) > 128:
+            return jsonify({"status": "error", "message": "session_id không hợp lệ."}), 400
+        stream_smoother.reset(session_id)
+        if stream_pose_cache is not None:
+            stream_pose_cache.reset(session_id)
+        return jsonify({"status": "ok"})
+
+    @app.route("/api/v1/webcam/local-status", methods=["GET"])
+    def webcam_local_status():
+        cap = cv2.VideoCapture(0)
+        opened = cap.isOpened()
+        cap.release()
+        if not opened:
+            return jsonify({
+                "status": "unavailable",
+                "message": "Không tìm thấy thiết bị /dev/video* trên máy chủ. Hãy dùng camera trình duyệt (getUserMedia).",
+            }), 404
+        return jsonify({"status": "available", "device": "/dev/video0"})
+
+    return app
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=8000)
+    args = parser.parse_args()
+    app = create_app()
+    app.run(host=args.host, port=args.port, debug=False)

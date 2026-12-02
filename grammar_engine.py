@@ -15,8 +15,9 @@ import re
 from pathlib import Path
 from typing import List, Dict, Union, Tuple, Optional
 
-LEXICON_JSON_PATH = Path("VSL_Dataset/lexicon.json")
-GRAMMAR_RULES_PATH = Path("VSL_Dataset/grammar_rules.json")
+ROOT = Path(__file__).resolve().parent
+LEXICON_JSON_PATH = ROOT / "assets" / "linguistics" / "lexicon.json"
+GRAMMAR_RULES_PATH = ROOT / "assets" / "linguistics" / "grammar_rules.json"
 
 
 class VSLGrammarEngine:
