@@ -40,12 +40,6 @@ function getAllowedGlosses() {
   return raw.length ? raw : null;
 }
 
-function getAllowedGlosses() {
-  if (!ui.camFilterEnabled?.checked) return null;
-  const raw = (ui.camFilterList?.value || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
-  return raw.length ? raw : null;
-}
-
 function renderCamSentence() {
   ui.camSentence.textContent = camSentence.length
     ? camSentence.map(item => item.gloss).join(' → ')
@@ -326,7 +320,7 @@ ui.t2vBtn.onclick = async () => {
     if (data.video_url) {
       ui.t2vPlayer.src = base + data.video_url + '?t=' + Date.now();
       ui.t2vPlayer.hidden = false;
-      ui.t2vPlayer.play().catch(() => {});
+      ui.t2vPlayer.play().catch(() => { });
       ui.t2vStatus.textContent = data.status === 'partial'
         ? 'Đã tạo đầu ra một phần; xem các gloss chưa được hỗ trợ ở trên.'
         : 'Hoàn tất.';
@@ -395,12 +389,12 @@ ui.camReplayFile.onchange = () => {
   ui.camVideo.onended = () => {
     if (camTimer) stopWebcam();
   };
-  ui.camVideo.play().catch(() => {});
+  ui.camVideo.play().catch(() => { });
 };
 
 ui.camStreamBtn.onclick = () => {
   if (!camStream && !camReplayUrl) return;
-  ui.camVideo.play().catch(() => {});
+  ui.camVideo.play().catch(() => { });
   const ctx = ui.camCanvas.getContext('2d');
   camBuffer = [];
   camFrameTimes = [];
