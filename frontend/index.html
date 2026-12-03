@@ -78,15 +78,15 @@
     <section id="panelT2V" class="grid" hidden>
       <div class="card">
         <h2>Nhập văn bản tiếng Việt</h2>
-        <label for="t2vText">Câu tiếng Việt</label>
-        <input id="t2vText" type="text" placeholder="Ví dụ: Em trai thường xuyên học giỏi">
+        <label for="t2vText">Từ hoặc cụm gloss có trong bộ dữ liệu</label>
+        <input id="t2vText" type="text" placeholder="Ví dụ: tự tin, thương yêu, buổi sáng bánh mì">
 
         <label for="t2vMode">Chế độ hiển thị</label>
         <select id="t2vMode">
-          <option value="video" selected>Video mẫu người ký hiệu từ dataset</option>
-          <option value="avatar">Avatar 2D chuyển động từ keypoint</option>
+          <option value="avatar" selected>Avatar 2D chuyển động từ keypoint</option>
+          <option value="video">Video mẫu người ký hiệu từ dataset</option>
         </select>
-        <p class="muted">Video mẫu là chế độ mặc định và dùng được với gloss có clip trong manifest. Avatar chỉ dùng được khi gloss có keypoint; từ chưa có clip sẽ được báo riêng.</p>
+        <p class="muted">Avatar dùng chuyển động ký hiệu đã có trong VieSign-10K; đây chưa phải AI sinh động tác mới từ câu tự do.</p>
 
         <div class="row chips" id="t2vChips">
           <span class="muted">Gợi ý nhanh:</span>
@@ -103,7 +103,7 @@
       <div class="card result">
         <h2>Avatar / video ký hiệu đầu ra</h2>
         <div id="t2vResult">
-          <p class="muted">Chuỗi gloss được sắp xếp theo luật hiện có. Những thành phần chưa có dữ liệu sẽ được báo rõ.</p>
+          <p class="muted">Nhập văn bản và bấm "Tạo video ký hiệu". Các từ ngoài 420 gloss của dataset sẽ được báo rõ.</p>
         </div>
         <video id="t2vPlayer" controls playsinline hidden style="margin-top:12px;border-radius:10px;max-height:360px;"></video>
       </div>
@@ -126,7 +126,7 @@
           <button id="camStopBtn" hidden>Dừng</button>
         </div>
         <label class="inline-option"><input id="camMirror" type="checkbox"> Lật gương hình gửi vào model</label>
-        <label class="inline-option"><input id="camAutoHands" type="checkbox"> Tự động ghi khi giơ tay, hạ tay tự đoán</label>
+        <label class="inline-option"><input id="camAutoHands" type="checkbox" checked> Tự động ghi khi giơ tay, hạ tay tự đoán</label>
         <label class="inline-option"><input id="camFilterEnabled" type="checkbox" checked> Giới hạn nhóm từ demo (tăng độ chính xác)</label>
         <input id="camFilterList" type="text" value="chúc mừng, dây điện, hiểu, h, yếu, màn, màu trắng, thường xuyên, con chuột, mùa xuân" placeholder="Nhập các từ cách nhau bằng dấu phẩy..." style="margin-top:6px;">
         <label for="camModel">Mô hình real-time</label>
@@ -150,12 +150,6 @@
         </div>
         <p id="camSegmentStatus" class="muted" aria-live="polite">Mở webcam để bấm quay 1 ký hiệu (đếm 3-2-1 rồi tự đoán Top-5).</p>
         <div id="camSegmentChoices" aria-live="polite"></div>
-        <h3>Chuỗi gloss tích lũy</h3>
-        <p id="camContextGlosses" class="answer" aria-live="polite">Chưa có gloss</p>
-        <h3>Câu tiếng Việt theo ngữ cảnh</h3>
-        <p id="camContextVietnamese" class="answer" aria-live="polite">Chưa có câu</p>
-        <p id="camContextRules" class="muted"></p>
-        <button id="camContextClear" disabled>Xóa lịch sử nhận diện</button>
         <hr>
         <div id="camOutput" aria-live="polite">
           <p class="muted">Chưa bắt đầu nhận diện.</p>
@@ -163,7 +157,10 @@
         <p id="camSentence" hidden></p>
         <button id="camSentenceUndo" hidden disabled></button>
         <button id="camSentenceClear" hidden disabled></button>
-        <p class="muted">Phần này cho phép xác nhận gloss thủ công; kết quả realtime phía trên được tích lũy và chuyển câu theo ngữ cảnh.</p>
+        <p id="camContextGlosses" hidden></p>
+        <p id="camContextVietnamese" hidden></p>
+        <p id="camContextRules" hidden></p>
+        <button id="camContextClear" hidden disabled></button>
       </div>
     </section>
 

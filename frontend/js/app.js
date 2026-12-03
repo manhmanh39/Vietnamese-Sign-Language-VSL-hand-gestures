@@ -49,10 +49,12 @@ function renderCamSentence() {
 }
 
 function renderCamContext() {
-  ui.camContextGlosses.textContent = camSequence.length
-    ? camSequence.join(' → ')
-    : 'Chưa có gloss';
-  ui.camContextClear.disabled = camSequence.length === 0;
+  if (ui.camContextGlosses) {
+    ui.camContextGlosses.textContent = camSequence.length
+      ? camSequence.join(' → ')
+      : 'Chưa có gloss';
+  }
+  if (ui.camContextClear) ui.camContextClear.disabled = camSequence.length === 0;
 }
 
 function appendCamContextGloss(gloss) {
@@ -656,11 +658,13 @@ ui.camSentenceClear.onclick = () => {
   renderCamSentence();
 };
 
-ui.camContextClear.onclick = () => {
-  camSequence = [];
-  renderCamContext();
-  updateCamContextTranslation();
-};
+if (ui.camContextClear) {
+  ui.camContextClear.onclick = () => {
+    camSequence = [];
+    renderCamContext();
+    updateCamContextTranslation();
+  };
+}
 
 ui.camStopBtn.onclick = stopWebcam;
 window.addEventListener('beforeunload', stopWebcam);
