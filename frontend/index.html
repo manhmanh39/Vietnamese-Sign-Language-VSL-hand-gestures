@@ -1,11 +1,13 @@
 <!doctype html>
 <html lang="vi">
+
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>VSL Studio · Demo Ngôn ngữ Ký hiệu Việt Nam</title>
   <link rel="stylesheet" href="style.css">
 </head>
+
 <body>
   <header>
     <div class="wrap head">
@@ -16,7 +18,8 @@
 
   <main class="wrap">
     <h1>Hệ thống Ngôn ngữ Ký hiệu Việt Nam</h1>
-    <p class="intro">Nhận diện Video-to-Text, tổng hợp Text-to-Video / AI Skeleton Avatar và Webcam thời gian thực trên bộ 420 ký hiệu VieSign-10K.</p>
+    <p class="intro">Nhận diện Video-to-Text, tổng hợp Text-to-Video / AI Skeleton Avatar và Webcam thời gian thực trên
+      bộ 420 ký hiệu VieSign-10K.</p>
 
     <div class="tabs" role="tablist">
       <button id="tabV2T" class="tab-btn" aria-pressed="true">1. Video → Text</button>
@@ -86,7 +89,8 @@
           <option value="avatar" selected>Avatar 2D chuyển động từ keypoint</option>
           <option value="video">Video mẫu người ký hiệu từ dataset</option>
         </select>
-        <p class="muted">Avatar dùng chuyển động ký hiệu đã có trong VieSign-10K; đây chưa phải AI sinh động tác mới từ câu tự do.</p>
+        <p class="muted">Avatar dùng chuyển động ký hiệu đã có trong VieSign-10K; đây chưa phải AI sinh động tác mới từ
+          câu tự do.</p>
 
         <div class="row chips" id="t2vChips">
           <span class="muted">Gợi ý nhanh:</span>
@@ -103,9 +107,11 @@
       <div class="card result">
         <h2>Avatar / video ký hiệu đầu ra</h2>
         <div id="t2vResult">
-          <p class="muted">Nhập văn bản và bấm "Tạo video ký hiệu". Các từ ngoài 420 gloss của dataset sẽ được báo rõ.</p>
+          <p class="muted">Nhập văn bản và bấm "Tạo video ký hiệu". Các từ ngoài 420 gloss của dataset sẽ được báo rõ.
+          </p>
         </div>
-        <video id="t2vPlayer" controls playsinline hidden style="margin-top:12px;border-radius:10px;max-height:360px;"></video>
+        <video id="t2vPlayer" controls playsinline hidden
+          style="margin-top:12px;border-radius:10px;max-height:360px;"></video>
       </div>
     </section>
 
@@ -127,8 +133,6 @@
         </div>
         <label class="inline-option"><input id="camMirror" type="checkbox"> Lật gương hình gửi vào model</label>
         <label class="inline-option"><input id="camAutoHands" type="checkbox" checked> Tự động ghi khi giơ tay, hạ tay tự đoán</label>
-        <label class="inline-option"><input id="camFilterEnabled" type="checkbox" checked> Giới hạn nhóm từ demo (tăng độ chính xác)</label>
-        <input id="camFilterList" type="text" value="chúc mừng, dây điện, hiểu, h, yếu, màn, màu trắng, thường xuyên, con chuột, mùa xuân" placeholder="Nhập các từ cách nhau bằng dấu phẩy..." style="margin-top:6px;">
         <label for="camModel">Mô hình real-time</label>
         <select id="camModel">
           <option value="pose" selected>2-seed Pose TCN (Khuyên dùng cho Webcam)</option>
@@ -137,7 +141,8 @@
           <option value="spatial_dg">RGB + 2-seed uniform Pose TCN</option>
           <option value="fusion">Legacy cross-modal fusion</option>
         </select>
-        <p id="camStatus" class="muted" style="margin-top:10px;">Mở camera hoặc chọn video replay MP4/WebM. Webcam dùng cửa sổ trượt; để tránh phần nghỉ đầu/cuối, ghi từng ký hiệu riêng ở ô bên cạnh.</p>
+        <p id="camStatus" class="muted" style="margin-top:10px;">Mở camera hoặc chọn video replay MP4/WebM. Webcam dùng
+          cửa sổ trượt; để tránh phần nghỉ đầu/cuối, ghi từng ký hiệu riêng ở ô bên cạnh.</p>
       </div>
 
       <div class="card result">
@@ -148,7 +153,8 @@
           <button id="camSegmentStart" hidden disabled>Ghi một ký hiệu</button>
           <button id="camSegmentFinish" hidden disabled>Chấm điểm đoạn</button>
         </div>
-        <p id="camSegmentStatus" class="muted" aria-live="polite">Mở webcam để bấm quay 1 ký hiệu (đếm 3-2-1 rồi tự đoán Top-5).</p>
+        <p id="camSegmentStatus" class="muted" aria-live="polite">Mở webcam để bấm quay 1 ký hiệu (đếm 3-2-1 rồi tự đoán
+          Top-5).</p>
         <div id="camSegmentChoices" aria-live="polite"></div>
         <hr>
         <div id="camOutput" aria-live="polite">
@@ -166,7 +172,9 @@
 
     <details>
       <summary id="labelsSummary">Hướng dẫn sử dụng &amp; Danh sách ký hiệu hỗ trợ</summary>
-      <p class="muted">1) Video-to-Text: tải MP4/WebM (420 lớp). 2) Text-to-Video: chỉ dùng các từ có clip trong dataset (320 từ — bấm trực tiếp vào từ bên dưới để điền). 3) Webcam: mở webcam, chọn Rảnh tay (Tự động) hoặc Quay 1 ký hiệu (2.5s).</p>
+      <p class="muted">1) Video-to-Text: tải MP4/WebM (420 lớp). 2) Text-to-Video: chỉ dùng các từ có clip trong dataset
+        (320 từ — bấm trực tiếp vào từ bên dưới để điền). 3) Webcam: mở webcam, chọn Rảnh tay (Tự động) hoặc Quay 1 ký
+        hiệu (2.5s).</p>
       <input id="labelSearch" type="text" placeholder="Tìm nhanh ký hiệu..." style="margin:8px 0;">
       <div id="labels" class="muted">Đang tải danh sách nhãn...</div>
     </details>
@@ -184,4 +192,5 @@
 
   <script type="module" src="js/app.js"></script>
 </body>
+
 </html>

@@ -34,12 +34,6 @@ let camSegmentMaxFrames = 240;
 let camAutoLoop = false;
 let camHandsAutoActive = false;
 
-function getAllowedGlosses() {
-  if (!ui.camFilterEnabled?.checked) return null;
-  const raw = (ui.camFilterList?.value || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
-  return raw.length ? raw : null;
-}
-
 function renderCamSentence() {
   ui.camSentence.textContent = camSentence.length
     ? camSentence.map(item => item.gloss).join(' → ')
@@ -449,13 +443,11 @@ ui.camStreamBtn.onclick = () => {
       const base = backend(ui.url.value);
       const requestStarted = performance.now();
       const newestFrameCapturedAt = camFrameTimes[camFrameTimes.length - 1];
-      const allowedGlosses = getAllowedGlosses();
       const data = await request(base, 'webcam/stream', {
         frames: [...camBuffer],
         model: ui.camModel.value,
         session_id: sessionId,
         pose_frame_stride: camPoseFrameStride,
-        ...(allowedGlosses ? { allowed_glosses: allowedGlosses } : {}),
       }, null, true);
       if (ui.camAutoHands?.checked && data.detected_hands) {
         const anyHand = Boolean(data.detected_hands.left || data.detected_hands.right);
@@ -592,7 +584,6 @@ ui.camSegmentFinish.onclick = async () => {
     const poseFrames = sampledPoseFrames.length >= 3
       ? sampledPoseFrames
       : sourceFrames;
-    const allowedGlosses = getAllowedGlosses();
     const data = await request(
       backend(ui.url.value),
       'webcam/predict-frames',
@@ -601,7 +592,6 @@ ui.camSegmentFinish.onclick = async () => {
         pose_frames: poseFrames,
         model: ui.camModel.value,
         reset_pose_tracker: true,
-        ...(allowedGlosses ? { allowed_glosses: allowedGlosses } : {}),
       },
       null,
       true,
