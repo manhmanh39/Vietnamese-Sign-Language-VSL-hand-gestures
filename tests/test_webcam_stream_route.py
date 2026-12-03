@@ -16,6 +16,7 @@ class _FakeService:
         pose_frames_rgb=None,
         pose_keypoints=None,
         reject_no_hands=False,
+        allowed_glosses=None,
     ):
         return {
             "status": "recognized",

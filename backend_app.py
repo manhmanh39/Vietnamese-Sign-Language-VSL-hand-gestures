@@ -922,6 +922,7 @@ class VSLBackendService:
 
         rendered_glosses = matched
         missing_avatar_glosses = []
+        avatar_fallback_glosses = []
         if mode == "avatar":
             rendered_glosses = [
                 gloss
@@ -932,6 +933,13 @@ class VSLBackendService:
             missing_avatar_glosses = [
                 gloss for gloss in matched if gloss not in rendered_glosses
             ]
+            if missing_avatar_glosses and all(
+                Path(self.gloss_media[gloss].get("video_path", "")).is_file()
+                for gloss in matched
+            ):
+                avatar_fallback_glosses = missing_avatar_glosses
+                rendered_glosses = matched
+                mode = "video"
             if not rendered_glosses:
                 return {
                     "status": "no_match",
@@ -983,9 +991,15 @@ class VSLBackendService:
                 + "."
             )
         if missing_avatar_glosses:
-            notes.append(
-                f"Thiếu pose để vẽ avatar cho: {', '.join(missing_avatar_glosses)}."
-            )
+            if avatar_fallback_glosses:
+                notes.append(
+                    "Thiếu pose cho avatar ở: "
+                    f"{', '.join(avatar_fallback_glosses)}; đã chuyển toàn bộ câu sang video mẫu."
+                )
+            else:
+                notes.append(
+                    f"Thiếu pose để vẽ avatar cho: {', '.join(missing_avatar_glosses)}."
+                )
         if failed_glosses:
             notes.append(
                 f"Không render được clip cho: {', '.join(failed_glosses)}."
@@ -1006,7 +1020,7 @@ class VSLBackendService:
                 f"({', '.join(rendered_glosses)})."
             )
         return {
-            "status": "partial" if unmatched or missing_avatar_glosses or failed_glosses else "ok",
+            "status": "partial" if unmatched or failed_glosses or (missing_avatar_glosses and not avatar_fallback_glosses) else "ok",
             "matched_glosses": matched,
             "gloss_sequence": matched,
             "rendered_glosses": rendered_glosses,

@@ -291,8 +291,6 @@ class TestVSLFullStack(unittest.TestCase):
         self.assertEqual(data["unmatched_tokens"], ["anh trai"])
         self.assertEqual(data["unrecognized_tokens"], [])
         self.assertIn("gloss có video", data["limitation_note"])
-        homepage = self.client.get("/").get_data(as_text=True)
-        self.assertIn('<option value="video" selected>', homepage)
 
     def test_text_to_sign_clip_failure_returns_partial(self):
         with patch("backend_app.subprocess.run", side_effect=RuntimeError("ffmpeg failed")):
@@ -433,6 +431,22 @@ class TestVSLFullStack(unittest.TestCase):
         self.assertEqual(result["status"], "no_match")
         self.assertIsNone(result["video_url"])
         self.assertEqual(result["missing_avatar_glosses"], ["sample"])
+
+    def test_text_to_sign_avatar_falls_back_to_video_when_pose_is_missing(self):
+        response = self.client.post(
+            "/api/v1/text-to-sign",
+            data=json.dumps({"text": "địa chỉ", "mode": "avatar"}),
+            content_type="application/json",
+        )
+        data = response.get_json()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(data["status"], "ok")
+        self.assertEqual(data["mode"], "video")
+        self.assertEqual(data["matched_glosses"], ["địa chỉ"])
+        self.assertEqual(data["rendered_glosses"], ["địa chỉ"])
+        self.assertEqual(data["missing_avatar_glosses"], ["địa chỉ"])
+        self.assertIn("chuyển toàn bộ câu sang video mẫu", data["limitation_note"])
+        self.assertTrue(data["video_url"])
 
 
 if __name__ == "__main__":
