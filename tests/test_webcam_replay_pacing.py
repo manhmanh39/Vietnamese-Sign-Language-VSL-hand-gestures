@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from benchmark_webcam_e2e import (
+from scripts.evaluation.benchmark_webcam_e2e import (
     advance_inference_deadline,
     dropped_replay_frame_count,
     replay_frame_window,

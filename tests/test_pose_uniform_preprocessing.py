@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from train_pose_temporal_uniform_v4 import uniform_normalize
+from scripts.training.train_pose_temporal_uniform_v4 import uniform_normalize
 
 
 class UniformPosePreprocessingTests(unittest.TestCase):

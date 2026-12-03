@@ -15,7 +15,7 @@ import torch.nn.functional as F
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.evaluate import build, local_path, rgb_tensor
-from train_sign_recognition_model import sample_video_frames
+from scripts.training.train_sign_recognition_model import sample_video_frames
 
 
 def gradcam_maps(activations, gradients, output_size=224):

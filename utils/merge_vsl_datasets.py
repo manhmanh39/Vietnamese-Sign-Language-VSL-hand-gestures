@@ -1,4 +1,4 @@
-# merge_vsl_datasets.py – merge dataset manifests and create train/val/test splits
+# scripts/data/merge_vsl_datasets.py – merge dataset manifests and create train/val/test splits
 
 """Utility to combine all VSL dataset manifests into a single, leak‑free split.
 

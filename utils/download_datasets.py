@@ -1,4 +1,4 @@
-# download_datasets.py – download public VSL datasets
+# scripts/data/download_datasets.py – download public VSL datasets
 
 """Utility script to download and extract VSL datasets.
 

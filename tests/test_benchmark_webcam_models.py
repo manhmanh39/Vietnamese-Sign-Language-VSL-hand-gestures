@@ -5,7 +5,7 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from benchmark_webcam_models import accuracy_metrics, sample_raw_rgb_frames
+from scripts.evaluation.benchmark_webcam_models import accuracy_metrics, sample_raw_rgb_frames
 
 
 class _FakeCapture:
@@ -47,7 +47,7 @@ class WebcamModelSamplingTests(unittest.TestCase):
         )
 
         with patch(
-            "benchmark_webcam_models.cv2.VideoCapture",
+            "scripts.evaluation.benchmark_webcam_models.cv2.VideoCapture",
             return_value=_FakeCapture(frames),
         ):
             actual = sample_raw_rgb_frames(Path("synthetic.mp4"))

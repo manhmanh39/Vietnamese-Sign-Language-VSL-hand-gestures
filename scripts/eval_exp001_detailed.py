@@ -17,7 +17,7 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from train_sign_recognition_model import TransferVSLClassifier, sample_video_frames
+from scripts.training.train_sign_recognition_model import TransferVSLClassifier, sample_video_frames
 
 COMB_DIR = ROOT / "VSL_Dataset" / "combined"
 CKPT_PATH = ROOT / "checkpoints_combined_resnet50" / "sign_model_best.pt"

@@ -3,7 +3,7 @@ import unicodedata
 import unittest
 from pathlib import Path
 
-from sentence_to_gloss import VietnameseToGlossConverter
+from src.linguistics.sentence_to_gloss import VietnameseToGlossConverter
 
 
 ROOT = Path(__file__).resolve().parent.parent

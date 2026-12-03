@@ -32,7 +32,7 @@ def hf_fast_download(repo_id: str, dest: Path) -> None:
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        print("Usage: download_hf_fast.py <repo_id>")
+        print("Usage: scripts/data/download_hf_fast.py <repo_id>")
         sys.exit(1)
     repo = sys.argv[1]
     out = Path(__file__).resolve().parents[1] / "VSL_Dataset" / repo.split('/')[-1]

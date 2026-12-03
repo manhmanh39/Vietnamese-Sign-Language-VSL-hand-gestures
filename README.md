@@ -8,6 +8,16 @@ This repository packages an inference-only research demo for 420 isolated Vietna
 
 This is research software, not a translation or interpretation service. Continuous-sign decoding is a sliding-window heuristic and has not been evaluated as CSLR.
 
+## Repository layout
+
+- `backend_app.py`: primary Flask application entry point.
+- `src/`: reusable model, dataset, runtime, linguistic, and preprocessing modules.
+- `scripts/`: command-line tools grouped by audit, data, evaluation, experiments, inference, serving, and training.
+- `tests/`: automated tests and fixtures.
+- `docs/reports/` and `docs/plans/`: research reports and project plans.
+- `assets/`: labels, linguistic resources, and small metadata manifests.
+- `data/`, `VSL_Dataset/`, and checkpoint folders: local or large research assets; do not commit generated media or pose caches.
+
 ## Fresh install
 
 ```bash
@@ -62,7 +72,7 @@ Dataset audit for local Text-to-Sign media:
 | QIPEDC | 3,314 | 4,362 manifest rows reference existing clips | `VSL_Dataset/videos/QIPEDC/{source_sample_id}.mp4`; `QIPEDC_Dataset/` itself contains metadata and audit images, not video | `license_status=not_checked` and labels are `unverified`; excluded pending rights and label review. |
 | TUDIEN | 5,194 among rows with local media | 7,741 manifest rows reference existing files (7,810 source rows) | `VSL_Dataset/videos/TUDIEN/{video_id}.mp4` | `license_status=not_checked`; excluded pending rights and label review. |
 
-The expanded CSV uses NFC/lowercase gloss keys, retains the first valid clip per gloss, and records the source/license. Do not copy dataset videos into Git. `build_signconnect_adapter.py` is for the overlapping recognition-training subset, not this Text-to-Sign inventory. `crawl_qipedc_api.py` and `crawl_qipedc_dictionary.py` collect QIPEDC metadata; `download_all_vsl_media.py` fetches media described by `VSL_Dataset/master_manifest_normalized.csv`. QIPEDC and TUDIEN remain excluded from the expanded manifest until rights and label accuracy are reviewed.
+The expanded CSV uses NFC/lowercase gloss keys, retains the first valid clip per gloss, and records the source/license. Do not copy dataset videos into Git. `scripts/data/build_signconnect_adapter.py` is for the overlapping recognition-training subset, not this Text-to-Sign inventory. `scripts/data/crawl_qipedc_api.py` and `scripts/data/crawl_qipedc_dictionary.py` collect QIPEDC metadata; `scripts/data/download_all_vsl_media.py` fetches media described by `VSL_Dataset/master_manifest_normalized.csv`. QIPEDC and TUDIEN remain excluded from the expanded manifest until rights and label accuracy are reviewed.
 
 After confirming the [VieSign-10K Zenodo terms](https://zenodo.org/records/17943573), download it with the included helper, then build the local indexes:
 
@@ -114,7 +124,7 @@ Docker builds receive the LFS-resolved checkpoint files only when the repository
 
 ## Experiments and reproducibility
 
-The evaluation protocol and the existing held-out results are described in [RESULTS.md](RESULTS.md). Run evaluation only when the local source videos and pose cache are available; the evaluator deliberately stops if an asset is missing rather than scoring a zero-filled fallback.
+The evaluation protocol and the existing held-out results are described in [RESULTS.md](docs/reports/RESULTS.md). Run evaluation only when the local source videos and pose cache are available; the evaluator deliberately stops if an asset is missing rather than scoring a zero-filled fallback.
 
 ### HTV sentence-level translation experiment
 
@@ -147,9 +157,9 @@ Its checkpoint, metrics, and predictions are written under the ignored `results/
 ```bash
 python3 scripts/audit_evaluation_setup.py
 python3 scripts/capture_environment.py
-python3 train_skeleton_stgcn_dg.py --single-run --aug-mode spatial --seed 42 --epochs 50 --patience 10 --save-prefix handfix_spatial
-python3 train_pose_temporal_uniform_v4.py --seed 42 --epochs 50 --patience 10
-python3 train_pose_temporal_uniform_v4.py --seed 123 --epochs 50 --patience 10
+python3 -m scripts.training.train_skeleton_stgcn_dg --single-run --aug-mode spatial --seed 42 --epochs 50 --patience 10 --save-prefix handfix_spatial
+python3 -m scripts.training.train_pose_temporal_uniform_v4 --seed 42 --epochs 50 --patience 10
+python3 -m scripts.training.train_pose_temporal_uniform_v4 --seed 123 --epochs 50 --patience 10
 python3 scripts/evaluate.py --split val --output-dir results/val --modality rgb --checkpoint checkpoints_combined_resnet50/sign_model_best.pt
 python3 scripts/evaluate.py --split val --output-dir results/val --modality skeleton --checkpoint checkpoints_skeleton/stgcn_dg_handfix_spatial_seed42_best.pt
 python3 scripts/evaluate.py --split val --output-dir results/val --modality pose_tcn --checkpoint research_checkpoints/pose_temporal_uniform_v4_handfix/pose_temporal_uniform_v4_seed42_best.pt
@@ -160,7 +170,7 @@ python3 scripts/evaluate.py --split test --output-dir results/test --modality fu
 python3 scripts/tune_fusion.py --val-results-dir results/val --test-results-dir results/test --output results/fusion_weights.json
 python3 scripts/audit.py
 # With the backend running and validation videos available:
-python3 benchmark_webcam_models.py --url http://127.0.0.1:8000/api/v1 --models rgb pose spatial_dg tuned_fusion --output research_reports/webcam_handfix_validation.json --write-calibration
+python3 -m scripts.evaluation.benchmark_webcam_models --url http://127.0.0.1:8000/api/v1 --models rgb pose spatial_dg tuned_fusion --output research_reports/webcam_handfix_validation.json --write-calibration
 python3 scripts/paired_bootstrap.py
 python3 scripts/summarize_ablation.py --results-dir results/test
 python3 scripts/error_analysis.py --predictions results/test/predictions_pose_tcn.csv --output results/test/error_summary_pose_tcn.md

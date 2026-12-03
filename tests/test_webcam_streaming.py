@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from webcam_streaming import WebcamPoseSessionCache, WebcamStreamSmoother
+from src.runtime.webcam_streaming import WebcamPoseSessionCache, WebcamStreamSmoother
 
 
 class WebcamStreamSmootherTests(unittest.TestCase):

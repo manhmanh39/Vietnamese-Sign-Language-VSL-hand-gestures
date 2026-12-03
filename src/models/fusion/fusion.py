@@ -17,7 +17,7 @@ from typing import Optional
 import torch
 import torch.nn as nn
 
-from train_sign_recognition_model import TransferVSLClassifier
+from scripts.training.train_sign_recognition_model import TransferVSLClassifier
 from src.models.skeleton.baselines import SkeletonBiLSTM
 
 

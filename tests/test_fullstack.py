@@ -20,11 +20,11 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from src.models.fusion.fusion import CrossModalFusionVSL
-from train_sign_recognition_model import sample_video_frames
-from train_skeleton_islr import load_mediapipe_npz
-from train_skeleton_stgcn_dg import augment_and_normalize
-from train_pose_temporal_uniform_v4 import uniform_normalize
-from hand_keypoint_preprocessing import repair_hand_keypoints
+from scripts.training.train_sign_recognition_model import sample_video_frames
+from scripts.training.train_skeleton_islr import load_mediapipe_npz
+from scripts.training.train_skeleton_stgcn_dg import augment_and_normalize
+from scripts.training.train_pose_temporal_uniform_v4 import uniform_normalize
+from src.preprocessing.hand_keypoint_preprocessing import repair_hand_keypoints
 from backend_app import (
     VSLBackendService,
     create_app,

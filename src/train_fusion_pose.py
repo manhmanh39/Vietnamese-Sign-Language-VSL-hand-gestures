@@ -1,4 +1,4 @@
-# train_fusion_pose.py – train the fusion model on synthetic data
+# scripts/training/train_fusion_pose.py – train the fusion model on synthetic data
 
 """Training script for the VSL fusion model (synthetic demo).
 

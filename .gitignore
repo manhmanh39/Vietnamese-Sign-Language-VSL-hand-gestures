@@ -17,7 +17,6 @@ eggs/
 .eggs/
 lib/
 lib64/
-CVCourse/
 parts/
 sdist/
 var/
@@ -34,6 +33,7 @@ env.bak/
 venv.bak/
 
 # Large dataset raw videos and database binaries (keep manifests & checkpoints)
+CV_Course/
 VSL_Dataset/media/
 VSL_Dataset/videos/
 VSL_Dataset/top30_downloaded_videos/

@@ -1,6 +1,6 @@
 import unittest
 
-from train_trivis_ctc_v4 import (
+from scripts.training.train_trivis_ctc_v4 import (
     decode_character_sequence,
     decode_subword_sequence,
     encode_target_sequence,

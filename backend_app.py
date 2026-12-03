@@ -32,18 +32,18 @@ import sys
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
-from train_sign_recognition_model import TransferVSLClassifier, sample_video_frames
-from train_skeleton_stgcn_v2 import AnatomicalSTGCN, normalize_and_enrich_skeleton
-from train_skeleton_stgcn_dg import augment_and_normalize
-from train_pose_temporal_transformer import PoseTemporalTCN
-from train_pose_temporal_uniform_v4 import uniform_normalize
+from scripts.training.train_sign_recognition_model import TransferVSLClassifier, sample_video_frames
+from scripts.training.train_skeleton_stgcn_v2 import AnatomicalSTGCN, normalize_and_enrich_skeleton
+from scripts.training.train_skeleton_stgcn_dg import augment_and_normalize
+from scripts.training.train_pose_temporal_transformer import PoseTemporalTCN
+from scripts.training.train_pose_temporal_uniform_v4 import uniform_normalize
 from src.models.fusion.fusion import CrossModalFusionVSL
-from grammar_engine import VSLGrammarEngine
-from sentence_to_gloss import (
+from src.linguistics.grammar_engine import VSLGrammarEngine
+from src.linguistics.sentence_to_gloss import (
     VietnameseToGlossConverter,
     normalize_gloss_lookup_text,
 )
-from webcam_streaming import WebcamPoseSessionCache, WebcamStreamSmoother
+from src.runtime.webcam_streaming import WebcamPoseSessionCache, WebcamStreamSmoother
 
 # ---------------------------------------------------------------------------
 # Configuration

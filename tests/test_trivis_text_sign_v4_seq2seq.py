@@ -1,4 +1,4 @@
-from train_trivis_text_sign_v4_seq2seq import BOS, EOS, UNK, decode
+from scripts.training.train_trivis_text_sign_v4_seq2seq import BOS, EOS, UNK, decode
 
 
 def test_decode_maps_character_ids_from_offset_four():

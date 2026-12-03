@@ -19,11 +19,11 @@ from sklearn.metrics import confusion_matrix, precision_recall_fscore_support
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from train_sign_recognition_model import TransferVSLClassifier, sample_video_frames
-from train_skeleton_stgcn_v2 import AnatomicalSTGCN
-from train_skeleton_stgcn_dg import augment_and_normalize
-from train_pose_temporal_transformer import PoseTemporalTCN
-from train_pose_temporal_uniform_v4 import uniform_normalize
+from scripts.training.train_sign_recognition_model import TransferVSLClassifier, sample_video_frames
+from scripts.training.train_skeleton_stgcn_v2 import AnatomicalSTGCN
+from scripts.training.train_skeleton_stgcn_dg import augment_and_normalize
+from scripts.training.train_pose_temporal_transformer import PoseTemporalTCN
+from scripts.training.train_pose_temporal_uniform_v4 import uniform_normalize
 from src.models.fusion.fusion import CrossModalFusionVSL
 
 MEAN = np.array([.485, .456, .406], np.float32).reshape(1, 1, 3)

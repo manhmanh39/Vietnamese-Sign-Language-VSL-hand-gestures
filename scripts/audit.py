@@ -13,8 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from backend_app import VSLBackendService
 from scripts.evaluate import local_path, rgb_tensor
-from train_pose_temporal_uniform_v4 import uniform_normalize
-from train_sign_recognition_model import sample_video_frames
+from scripts.training.train_pose_temporal_uniform_v4 import uniform_normalize
+from scripts.training.train_sign_recognition_model import sample_video_frames
 
 
 def check_rgb_preprocessing(manifest):
