@@ -2,6 +2,7 @@
 
 import base64
 import json
+import tempfile
 import time
 import unittest
 import unicodedata
@@ -433,13 +434,12 @@ class TestVSLFullStack(unittest.TestCase):
         self.assertEqual(result["missing_avatar_glosses"], ["sample"])
 
     def test_text_to_sign_avatar_falls_back_to_video_when_pose_is_missing(self):
-        response = self.client.post(
-            "/api/v1/text-to-sign",
-            data=json.dumps({"text": "địa chỉ", "mode": "avatar"}),
-            content_type="application/json",
-        )
-        data = response.get_json()
-        self.assertEqual(response.status_code, 200)
+        media_without_pose = {
+            gloss: dict(item) for gloss, item in self.service.gloss_media.items()
+        }
+        media_without_pose["địa chỉ"]["skeleton_path"] = ""
+        with patch.object(self.service, "gloss_media", media_without_pose):
+            data = self.service.render_text_to_video("địa chỉ", mode="avatar")
         self.assertEqual(data["status"], "ok")
         self.assertEqual(data["mode"], "video")
         self.assertEqual(data["matched_glosses"], ["địa chỉ"])
@@ -447,6 +447,40 @@ class TestVSLFullStack(unittest.TestCase):
         self.assertEqual(data["missing_avatar_glosses"], ["địa chỉ"])
         self.assertIn("chuyển toàn bộ câu sang video mẫu", data["limitation_note"])
         self.assertTrue(data["video_url"])
+
+    def test_text_to_sign_index_loads_optional_pose_manifest(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_root = Path(temp_dir)
+            video_path = temp_root / "sample.mp4"
+            skeleton_path = temp_root / "sample.npz"
+            text_manifest = temp_root / "text_to_sign.csv"
+            skeleton_manifest = temp_root / "text_to_sign_skeleton.csv"
+            video_path.write_bytes(b"video")
+            skeleton_path.write_bytes(b"pose")
+            pd.DataFrame([{
+                "gloss": "sample",
+                "video_path": str(video_path),
+                "source": "SignConnect",
+                "license": "MIT",
+                "sample_id": "SignConnect:sample",
+                "notes": "test",
+            }]).to_csv(text_manifest, index=False)
+            pd.DataFrame([{
+                "sample_id": "SignConnect:sample",
+                "skeleton_path": str(skeleton_path),
+            }]).to_csv(skeleton_manifest, index=False)
+
+            with (
+                patch("backend_app.TEXT_TO_SIGN_MANIFEST_PATH", text_manifest),
+                patch("backend_app.SKEL_MANIFEST_PATH", temp_root / "missing.csv"),
+                patch(
+                    "backend_app.TEXT_TO_SIGN_SKELETON_MANIFEST_PATH",
+                    skeleton_manifest,
+                ),
+            ):
+                media = self.service._build_gloss_media_index()
+
+        self.assertEqual(media["sample"]["skeleton_path"], str(skeleton_path))
 
 
 if __name__ == "__main__":

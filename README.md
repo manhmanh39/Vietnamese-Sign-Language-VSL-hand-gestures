@@ -43,7 +43,15 @@ No videos, pose caches, raw datasets, or intermediate training outputs are inclu
 
 ## Optional data for Text-to-Sign clips and avatar motion
 
-Video-to-Text and Webcam work immediately after the fresh install. `data/processed/text_to_sign_manifest.csv` provides the Text-to-Sign gloss index, but the referenced source videos are not included in Git. Its 3,463 unique glosses comprise 420 primary VieSign-10K glosses and 3,043 additional SignConnect glosses. The backend prefers this manifest when present and falls back to `data/processed/islr_manifest.csv` if it is absent. Avatar rendering still requires local skeleton/keypoint files; SignConnect-only entries render in video mode.
+Video-to-Text and Webcam work immediately after the fresh install. `data/processed/text_to_sign_manifest.csv` provides the Text-to-Sign gloss index, but the referenced source videos are not included in Git. Its 3,463 unique glosses comprise 420 primary VieSign-10K glosses and 3,043 additional SignConnect glosses. The backend prefers this manifest when present and falls back to `data/processed/islr_manifest.csv` if it is absent. Glosses without local keypoints fall back to their source video when available.
+
+To extract MediaPipe Holistic keypoints for the local SignConnect Text-to-Sign videos, run:
+
+```bash
+python src/scripts/extract_skeleton_text_to_sign.py --workers 4
+```
+
+The resumable extractor writes NPZ files under `data/processed/text_to_sign_skeletons/` and a separate `text_to_sign_skeleton_manifest.csv`. These generated artifacts are local-only and must not be committed. Entries with unusable landmarks continue to render from video when a source clip exists.
 
 Dataset audit for local Text-to-Sign media:
 

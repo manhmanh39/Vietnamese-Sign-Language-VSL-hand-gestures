@@ -84,6 +84,7 @@ UNIFORM_POSE_TCN_CKPT_PATHS = (
 FUSION_CKPT_PATH = ROOT / "checkpoints_fusion" / "fusion_viesign10k_best.pt"
 ISLR_MANIFEST_PATH = ROOT / "data" / "processed" / "islr_manifest.csv"
 TEXT_TO_SIGN_MANIFEST_PATH = ROOT / "data" / "processed" / "text_to_sign_manifest.csv"
+TEXT_TO_SIGN_SKELETON_MANIFEST_PATH = ROOT / "data" / "processed" / "text_to_sign_skeleton_manifest.csv"
 SKEL_MANIFEST_PATH = ROOT / "data" / "processed" / "skeleton_viesign10k" / "skeleton_viesign10k_manifest.csv"
 WEBCAM_CALIBRATION_PATH = ROOT / "research_reports" / "webcam_confidence_calibration.json"
 FRONTEND_DIR = ROOT / "frontend"
@@ -400,9 +401,19 @@ class VSLBackendService:
             return index
         rgb_df = pd.read_csv(manifest_path, dtype=str).fillna("")
         skel_map = {}
-        if SKEL_MANIFEST_PATH.exists():
-            s_df = pd.read_csv(SKEL_MANIFEST_PATH)
-            skel_map = dict(zip(s_df["sample_id"], s_df["skeleton_path"]))
+        for skeleton_manifest in (
+            SKEL_MANIFEST_PATH,
+            TEXT_TO_SIGN_SKELETON_MANIFEST_PATH,
+        ):
+            if not skeleton_manifest.is_file():
+                continue
+            s_df = pd.read_csv(skeleton_manifest, dtype=str).fillna("")
+            if {"sample_id", "skeleton_path"}.issubset(s_df.columns):
+                for _, skeleton_row in s_df.iterrows():
+                    sample_id = str(skeleton_row["sample_id"]).strip()
+                    skeleton_path = str(skeleton_row["skeleton_path"]).strip()
+                    if sample_id and skeleton_path:
+                        skel_map.setdefault(sample_id, skeleton_path)
 
         for _, row in rgb_df.iterrows():
             gloss = unicodedata.normalize(
