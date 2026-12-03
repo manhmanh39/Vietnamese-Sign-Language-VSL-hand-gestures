@@ -1,16 +1,196 @@
 <!doctype html>
-<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>VSL Studio · Video sang văn bản</title><link rel="stylesheet" href="style.css"></head>
-<body><header><div class="wrap head"><strong><span class="mark" aria-hidden="true">V</span> VSL Studio</strong><span>Nhóm 8 · Computer Vision</span></div></header>
-<main class="wrap"><h1>Video sang văn bản</h1><p class="intro">Tải video hoặc quay ký hiệu bằng webcam để nhận kết quả tiếng Việt.</p>
-<div class="grid"><section class="card"><h2>Video đầu vào</h2>
-<div class="switch"><button id="upload" aria-pressed="true">Tải video</button><button id="webcam" aria-pressed="false">Webcam</button></div>
-<div id="stage"><div id="empty"><span class="glyph" aria-hidden="true">↑</span><strong id="prompt">Kéo thả video vào đây</strong><span id="hint">MP4 hoặc WebM</span></div><video id="player" playsinline hidden></video></div>
-<input type="file" id="file" accept="video/mp4,video/webm,.mp4,.webm" hidden>
-<div class="row"><button id="choose">Chọn video</button><button id="camera" hidden>Mở camera</button><button id="record" hidden>Bắt đầu quay</button><button id="stop" hidden>Dừng quay</button><button id="download" hidden>Tải video</button></div>
-<p id="info" role="status"></p>
-<label for="mode">Nội dung video</label><select id="mode"><option value="single">Một ký hiệu</option><option value="sequence">Chuỗi nhiều ký hiệu</option></select>
-<button class="primary" id="submit" disabled>Nhận diện video</button>
-</section><section class="card result"><h2>Kết quả nhận diện</h2><div id="output" aria-live="polite"></div></section></div>
-<details><summary>Ký hiệu được hỗ trợ</summary><p id="labels"></p></details>
-<details><summary>Kết nối backend</summary><label for="url">Địa chỉ backend</label><div class="row"><input id="url" type="url" value="http://localhost:8000"><button id="health">Kiểm tra kết nối</button></div><p id="connection" role="status"></p></details>
-</main><script type="module" src="js/app.js"></script></body></html>
+<html lang="vi">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VSL Studio · Demo Ngôn ngữ Ký hiệu Việt Nam</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+  <header>
+    <div class="wrap head">
+      <strong><span class="mark" aria-hidden="true">V</span> VSL Studio</strong>
+      <span id="healthBadge">420 Glosses · VieSign-10K</span>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <h1>Hệ thống Ngôn ngữ Ký hiệu Việt Nam</h1>
+    <p class="intro">Nhận diện Video → Text, tổng hợp Text → Video / AI Avatar và Webcam thời gian thực.</p>
+
+    <div class="tabs" role="tablist">
+      <button id="tabV2T" class="tab-btn" aria-pressed="true">1. Video → Text</button>
+      <button id="tabT2V" class="tab-btn" aria-pressed="false">2. Text → Video / AI Avatar</button>
+      <button id="tabCam" class="tab-btn" aria-pressed="false">3. Webcam Real-time</button>
+    </div>
+
+    <!-- PANEL 1: VIDEO TO TEXT -->
+    <section id="panelV2T" class="grid">
+      <div class="card">
+        <h2>Video đầu vào</h2>
+        <div id="stage">
+          <div id="empty">
+            <span class="glyph" aria-hidden="true">↑</span>
+            <strong id="prompt">Kéo thả video vào đây</strong>
+            <span id="hint">Hỗ trợ MP4 hoặc WebM</span>
+          </div>
+          <video id="player" playsinline hidden></video>
+        </div>
+        <input type="file" id="file" accept="video/mp4,video/webm,.mp4,.webm" hidden>
+        <div class="row">
+          <button id="choose">Chọn video</button>
+          <span id="info" class="muted"></span>
+        </div>
+
+        <div class="row two-col">
+          <div>
+            <label for="mode">Chế độ</label>
+            <select id="mode">
+              <option value="single">Một ký hiệu (ISLR)</option>
+              <option value="sequence">Chuỗi nhiều ký hiệu (Sliding Window)</option>
+            </select>
+          </div>
+          <div>
+            <label for="v2tModel">Mô hình</label>
+            <select id="v2tModel">
+              <option value="tuned_fusion" selected>Ensemble tuned trên validation (RGB + ST-GCN + Pose TCN)</option>
+              <option value="pose">2-seed Pose TCN</option>
+              <option value="spatial_dg">RGB + 2-seed uniform Pose TCN</option>
+              <option value="rgb">RGB temporal baseline</option>
+              <option value="late_fusion">Legacy late fusion</option>
+              <option value="fusion">Legacy cross-modal fusion</option>
+            </select>
+          </div>
+        </div>
+
+        <button class="primary" id="submit" disabled>Nhận diện video</button>
+      </div>
+
+      <div class="card result">
+        <h2>Kết quả nhận diện</h2>
+        <div id="output" aria-live="polite">
+          <p class="muted">Tải lên một video ký hiệu để xem dự đoán gloss, độ tin cậy và câu tiếng Việt.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- PANEL 2: TEXT TO VIDEO / AI AVATAR -->
+    <section id="panelT2V" class="grid" hidden>
+      <div class="card">
+        <h2>Nhập văn bản tiếng Việt</h2>
+        <label for="t2vText">Từ hoặc câu tiếng Việt</label>
+        <input id="t2vText" type="text" placeholder="Ví dụ: tự tin, thương yêu, buổi sáng bánh mì">
+
+        <label for="t2vMode">Chế độ hiển thị</label>
+        <select id="t2vMode">
+          <option value="avatar" selected>Avatar 2D chuyển động từ keypoint</option>
+          <option value="video">Video mẫu người ký hiệu từ dataset</option>
+        </select>
+
+        <div class="row chips" id="t2vChips">
+          <span class="muted">Gợi ý nhanh:</span>
+          <button type="button" class="chip" data-text="tự tin">tự tin</button>
+          <button type="button" class="chip" data-text="tình cảm">tình cảm</button>
+          <button type="button" class="chip" data-text="buổi sáng bánh mì">buổi sáng bánh mì</button>
+          <button type="button" class="chip" data-text="ôm">ôm</button>
+        </div>
+
+        <button class="primary" id="t2vBtn">Tạo avatar/ký hiệu</button>
+        <p id="t2vStatus" class="muted" style="margin-top:10px;"></p>
+      </div>
+
+      <div class="card result">
+        <h2>Avatar / video ký hiệu đầu ra</h2>
+        <div id="t2vResult">
+          <p class="muted">Nhập văn bản và bấm "Tạo avatar/ký hiệu".</p>
+        </div>
+        <video id="t2vPlayer" controls playsinline hidden
+          style="margin-top:12px;border-radius:10px;max-height:360px;"></video>
+      </div>
+    </section>
+
+    <!-- PANEL 3: WEBCAM REALTIME -->
+    <section id="panelCam" class="grid" hidden>
+      <div class="card">
+        <h2>Camera trực tiếp hoặc Video Replay</h2>
+        <div class="cam-box">
+          <video id="camVideo" autoplay playsinline muted></video>
+          <div class="cam-guide" aria-hidden="true"></div>
+          <canvas id="camCanvas" width="224" height="224" hidden></canvas>
+        </div>
+        <div class="row">
+          <button id="camStart">Mở Webcam &amp; Bắt đầu</button>
+          <button id="camReplayChoose">Chọn video replay</button>
+          <input type="file" id="camReplayFile" accept="video/mp4,video/webm,.mp4,.webm" hidden>
+          <button id="camStreamBtn" hidden disabled>Bắt đầu</button>
+          <button id="camStopBtn" hidden>Dừng</button>
+        </div>
+        <label class="inline-option"><input id="camMirror" type="checkbox"> Lật gương hình gửi vào model</label>
+        <label class="inline-option"><input id="camAutoHands" type="checkbox"> Tự động ghi khi giơ tay, hạ tay
+          tự đoán</label>
+        <label class="inline-option"><input id="camFilterEnabled" type="checkbox" checked> Giới hạn nhóm từ demo</label>
+        <input id="camFilterList" type="text"
+          value="chúc mừng, dây điện, h, yếu, màn, màu trắng, thường xuyên, con chuột, chăm chỉ"
+          placeholder="Nhập các từ cách nhau bằng dấu phẩy..." style="margin-top:6px;">
+        <label for="camModel">Mô hình real-time</label>
+        <select id="camModel">
+          <option value="pose" selected>2-seed Pose TCN (Khuyên dùng cho Webcam)</option>
+          <option value="tuned_fusion">Ensemble tuned trên validation</option>
+          <option value="rgb">RGB temporal baseline</option>
+          <option value="spatial_dg">RGB + 2-seed uniform Pose TCN</option>
+          <option value="fusion">Legacy cross-modal fusion</option>
+        </select>
+        <p id="camStatus" class="muted" style="margin-top:10px;">Mở camera hoặc chọn video replay MP4/WebM để bắt đầu.
+        </p>
+      </div>
+
+      <div class="card result">
+        <h2>Dự đoán từ Webcam</h2>
+        <div class="row" style="margin-top:0;margin-bottom:10px;">
+          <button id="camSegmentQuick" class="primary" style="margin-top:0;" disabled>Quay 1 ký hiệu (2.5s)</button>
+          <button id="camAutoBtn" hidden disabled>Rảnh tay</button>
+          <button id="camSegmentStart" hidden disabled>Ghi một ký hiệu</button>
+          <button id="camSegmentFinish" hidden disabled>Chấm điểm đoạn</button>
+        </div>
+        <p id="camSegmentStatus" class="muted" aria-live="polite">Mở webcam để bấm quay 1 ký hiệu (đếm 3-2-1 rồi tự đoán
+          Top-5).</p>
+        <div id="camSegmentChoices" aria-live="polite"></div>
+        <hr>
+        <div id="camOutput" aria-live="polite">
+          <p class="muted">Chưa bắt đầu nhận diện.</p>
+        </div>
+        <p id="camSentence" hidden></p>
+        <button id="camSentenceUndo" hidden disabled></button>
+        <button id="camSentenceClear" hidden disabled></button>
+        <p id="camContextGlosses" hidden></p>
+        <p id="camContextVietnamese" hidden></p>
+        <p id="camContextRules" hidden></p>
+        <button id="camContextClear" hidden disabled></button>
+      </div>
+    </section>
+
+    <details>
+      <summary id="labelsSummary">Hướng dẫn sử dụng &amp; Danh sách ký hiệu hỗ trợ</summary>
+      <p class="muted">1) Video → Text: tải video MP4/WebM để nhận diện. 2) Text → Video: chọn từ bên dưới hoặc nhập văn
+        bản. 3) Webcam: mở webcam, giơ tay ký hoặc bấm Quay 1 ký hiệu (2.5s).</p>
+      <input id="labelSearch" type="text" placeholder="Tìm nhanh ký hiệu..." style="margin:8px 0;">
+      <div id="labels" class="muted">Đang tải danh sách nhãn...</div>
+    </details>
+
+    <details>
+      <summary>Cấu hình Backend & Trạng thái GPU</summary>
+      <label for="url">Địa chỉ Backend API</label>
+      <div class="row">
+        <input id="url" type="url" value="">
+        <button id="health">Kiểm tra kết nối</button>
+      </div>
+      <p id="connection" role="status"></p>
+    </details>
+  </main>
+
+  <script type="module" src="js/app.js?v=20261203b"></script>
+</body>
+
+</html>

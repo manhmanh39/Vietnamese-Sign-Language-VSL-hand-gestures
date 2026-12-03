@@ -1,0 +1,9 @@
+﻿dataset,video_files,hashed_videos,metadata_files,duplicate_video_files,video_bytes
+QIPEDC_Dataset,0,0,9,0,0
+VSL_Dataset,12174,12174,75,233,9627958932
+[project root],0,0,1,0,0
+checkpoints,0,0,1,0,0
+datasets,1004,1004,1,0,852610075
+pilot_dataset_229_videos,229,229,3,229,154904070
+sample_clips,2,2,0,2,1418177
+sample_clips_pilot_28,31,31,0,31,23650318

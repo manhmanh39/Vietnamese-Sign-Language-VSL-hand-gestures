@@ -33,6 +33,7 @@ env.bak/
 venv.bak/
 
 # Large dataset raw videos and database binaries (keep manifests & checkpoints)
+CV_Course/
 VSL_Dataset/media/
 VSL_Dataset/videos/
 VSL_Dataset/top30_downloaded_videos/
@@ -69,3 +70,63 @@ pilot_dataset_229_videos.zip
 # Model checkpoints
 VSL_Dataset/checkpoints/*.pt
 VSL_Dataset/checkpoints_metric/*.pt
+
+# Local datasets, extracted features, experiment outputs, and temporary files
+/QIPEDC_Dataset/
+/pilot_dataset_229_videos/
+/sample_clips/
+/sample_clips_pilot_28/
+/"pilot_dataset_229_videos/
+/"sample_clips_pilot_28/
+/VSL_Dataset/
+/data/
+/datasets/
+/cache/
+/reports/
+/results/
+/research_reports/
+/research_outputs/
+/runs/
+/wandb/
+/.tools/
+*.log
+events.out.tfevents*
+
+# Keep only checkpoints required by the demo
+/checkpoints/
+/checkpoints_combined_resnet50/*
+!/checkpoints_combined_resnet50/sign_model_best.pt
+/checkpoints_fusion/*
+!/checkpoints_fusion/fusion_viesign10k_best.pt
+/checkpoints_skeleton/*
+!/checkpoints_skeleton/stgcn_dg_best_spatial_seed42_best.pt
+!/checkpoints_skeleton/stgcn_dg_handfix_spatial_seed42_best.pt
+/checkpoints_phase5a/
+/checkpoints_phase5a2/
+/checkpoints_phase5b/
+/checkpoints_rgb_improved/
+/checkpoints_rgb_temporal_transformer/
+/checkpoints_temporal_transformer/
+/research_checkpoints/*
+!/research_checkpoints/pose_temporal_uniform_v4/
+/research_checkpoints/pose_temporal_uniform_v4/*
+!/research_checkpoints/pose_temporal_uniform_v4/pose_temporal_uniform_v4_seed42_best.pt
+!/research_checkpoints/pose_temporal_uniform_v4/pose_temporal_uniform_v4_seed123_best.pt
+!/research_checkpoints/pose_temporal_uniform_v4_handfix/
+/research_checkpoints/pose_temporal_uniform_v4_handfix/*
+!/research_checkpoints/pose_temporal_uniform_v4_handfix/pose_temporal_uniform_v4_seed42_best.pt
+!/research_checkpoints/pose_temporal_uniform_v4_handfix/pose_temporal_uniform_v4_seed123_best.pt
+/frontend/static/t2v_*.mp4
+
+# Keep Text-to-Sign metadata and vocabulary; exclude the derived motion index
+/adapters/*
+!/adapters/trivis_sequence/
+/adapters/trivis_sequence/*
+!/adapters/trivis_sequence/v3/
+/adapters/trivis_sequence/v3/*
+!/adapters/trivis_sequence/v3/gloss_motion_index_summary.json
+!/adapters/trivis_sequence/v3/v3_gloss_vocabulary.json
+!/research_reports/
+/research_reports/*
+!/research_reports/webcam_confidence_calibration.json
+!/research_reports/webcam_handfix_validation.json

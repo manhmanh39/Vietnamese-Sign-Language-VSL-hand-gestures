@@ -1,6 +1,6 @@
 # VSL Studio · Frontend của Ánh
 
-Giải nén thư mục `frontend/` vào thư mục gốc của repository, cùng cấp với `api_server.py`, `sample_clips/` và `VSL_Dataset/`. Các file trong gói dùng HTML, CSS và JavaScript modules. Frontend chạy trực tiếp bằng trình duyệt, không cần cài npm.
+Giải nén thư mục `frontend/` vào thư mục gốc của repository, cùng cấp với `scripts/serve/api_server.py`, `sample_clips/` và `VSL_Dataset/`. Các file trong gói dùng HTML, CSS và JavaScript modules. Frontend chạy trực tiếp bằng trình duyệt, không cần cài npm.
 
 | File mới | Vai trò |
 |---|---|
@@ -13,7 +13,7 @@ Giải nén thư mục `frontend/` vào thư mục gốc của repository, cùng
 
 ## Chạy trên máy demo
 
-1. Từ thư mục gốc repo, mở terminal thứ nhất và kích hoạt môi trường Python chạy được checkpoint của Mai Anh. Chạy `python api_server.py 8000`. Bước này cần môi trường model, gồm OpenCV, PyTorch và torchvision. File requirements ở commit 40efebd chỉ liệt kê thư viện cho crawler.
+1. Từ thư mục gốc repo, mở terminal thứ nhất và kích hoạt môi trường Python chạy được checkpoint của Mai Anh. Chạy `python -m scripts.serve.api_server 8000`. Bước này cần môi trường model, gồm OpenCV, PyTorch và torchvision. File requirements ở commit 40efebd chỉ liệt kê thư viện cho crawler.
 2. Từ thư mục gốc repo, mở terminal thứ hai và chạy `python -m http.server 5173 --directory frontend --bind 127.0.0.1`. Trên Windows có thể dùng `py` thay `python`.
 3. Mở http://localhost:5173 bằng Chrome hoặc Edge. Dùng localhost hoặc HTTPS để xin quyền camera. Nếu chỉ dựng giao diện, có thể chạy riêng bước 2 và 3.
 4. Mở **Kết nối backend** và chọn **Kiểm tra kết nối**. Khi backend ở máy khác, nhập URL truy cập được của máy đó. Frontend chạy qua HTTPS cần backend tương thích với chính sách HTTPS của trình duyệt.

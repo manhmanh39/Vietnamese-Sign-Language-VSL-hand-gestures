@@ -1,0 +1,197 @@
+{
+  "benchmark": "recorded-video replay through the webcam HTTP API",
+  "comparison_protocol": "Each validation clip is sent in one multi-model API request; the RGB frames and pose landmarks are reused across requested model predictions.",
+  "request_latency_interpretation": "Per-model request-to-response and throughput values refer to the shared multi-model API call, not isolated single-model latency. Use the separate stream replay benchmark for isolated route latency.",
+  "split": "val",
+  "frozen_test_used": false,
+  "validation_samples_available": 893,
+  "validation_samples_evaluated": 893,
+  "complete_validation_split": true,
+  "validation_subset_seed": null,
+  "pose_tracker_reset_between_clips": true,
+  "live_camera_capture_included": false,
+  "stream_window": {
+    "rgb_training_samples": 16,
+    "rgb_sampling": "uniform 16 frames from the central 8%-92% of the clip; raw RGB frames sent for API-side crop/resize",
+    "jpeg_quality": 90,
+    "pose_training_sampling": "all frames at source indices 0, 5, 10, ...; uniform interpolation to 32 features",
+    "pose_landmark_model_complexity": 2,
+    "landmark_order": "33 pose, 21 left hand, 21 right hand",
+    "normalization": "train_pose_temporal_uniform_v4.uniform_normalize"
+  },
+  "device": "cuda:0",
+  "gpu_name": "NVIDIA GeForce RTX 3060",
+  "gpu_peak_memory_allocated_mb": 424.92,
+  "gpu_monitoring": null,
+  "models": {
+    "rgb": {
+      "model_used": "rgb",
+      "samples": 893,
+      "no_match_samples": 0,
+      "prediction_coverage": 1.0,
+      "accuracy": {
+        "top1": 0.24188129899216126,
+        "top5": 0.46360582306830905,
+        "macro_f1": 0.202705247327369
+      },
+      "accuracy_on_predictions": {
+        "top1": 0.24188129899216126,
+        "top5": 0.46360582306830905,
+        "macro_f1": 0.202705247327369
+      },
+      "calibration": {
+        "temperature": 0.6549364028757702,
+        "abstention_threshold": 0.09088718588295766,
+        "target_coverage": 0.8,
+        "target_coverage_population": "valid_predictions",
+        "actual_coverage": 0.799552071668533,
+        "coverage_among_predictions": 0.799552071668533,
+        "selective_accuracy": 0.2857142857142857,
+        "selective_macro_f1": 0.20905433353310782,
+        "raw_ece": 0.1498580940635113,
+        "calibrated_ece": 0.03516830212508334
+      },
+      "latency_ms": {
+        "request_to_response_p50": 1565.669,
+        "request_to_response_p95": 2641.686,
+        "server_preprocess_p50": 10.705,
+        "server_preprocess_p95": 13.801,
+        "model_inference_p50": 29.31,
+        "model_inference_p95": 29.884,
+        "server_total_p50": 39.995,
+        "server_total_p95": 43.119,
+        "client_frame_encoding_p50": 9.212
+      },
+      "throughput_requests_per_second": 0.585,
+      "request_latency_samples_excluding_one_cold_warmup": 892
+    },
+    "pose": {
+      "model_used": "uniform_pose_tcn",
+      "samples": 893,
+      "no_match_samples": 5,
+      "prediction_coverage": 0.9944008958566629,
+      "accuracy": {
+        "top1": 0.45464725643896975,
+        "top5": 0.631578947368421,
+        "macro_f1": 0.394613455327741
+      },
+      "accuracy_on_predictions": {
+        "top1": 0.4572072072072072,
+        "top5": 0.6351351351351351,
+        "macro_f1": 0.39564520135948705
+      },
+      "calibration": {
+        "temperature": 0.7592968728931986,
+        "abstention_threshold": 0.13379787986511027,
+        "target_coverage": 0.8,
+        "target_coverage_population": "valid_predictions",
+        "actual_coverage": 0.7950727883538634,
+        "coverage_among_predictions": 0.7995495495495496,
+        "selective_accuracy": 0.5380281690140845,
+        "selective_macro_f1": 0.41229171622028765,
+        "raw_ece": 0.1390437283846843,
+        "calibrated_ece": 0.04774789907196525
+      },
+      "latency_ms": {
+        "request_to_response_p50": 1565.669,
+        "request_to_response_p95": 2641.686,
+        "server_preprocess_p50": 1392.435,
+        "server_preprocess_p95": 2389.307,
+        "model_inference_p50": 4.4,
+        "model_inference_p95": 4.83,
+        "server_total_p50": 1397.115,
+        "server_total_p95": 2393.718,
+        "client_frame_encoding_p50": 17.911
+      },
+      "throughput_requests_per_second": 0.585,
+      "request_latency_samples_excluding_one_cold_warmup": 892
+    },
+    "spatial_dg": {
+      "model_used": "uniform_pose_rgb_ensemble",
+      "samples": 893,
+      "no_match_samples": 5,
+      "prediction_coverage": 0.9944008958566629,
+      "accuracy": {
+        "top1": 0.46360582306830905,
+        "top5": 0.6864501679731243,
+        "macro_f1": 0.39287500642100376
+      },
+      "accuracy_on_predictions": {
+        "top1": 0.46621621621621623,
+        "top5": 0.6903153153153153,
+        "macro_f1": 0.3937480222940196
+      },
+      "calibration": {
+        "temperature": 0.5565785532994353,
+        "abstention_threshold": 0.17045880051483575,
+        "target_coverage": 0.8,
+        "target_coverage_population": "valid_predictions",
+        "actual_coverage": 0.7950727883538634,
+        "coverage_among_predictions": 0.7995495495495496,
+        "selective_accuracy": 0.5591549295774648,
+        "selective_macro_f1": 0.41909051499387634,
+        "raw_ece": 0.3028546088503103,
+        "calibrated_ece": 0.05633845297482481
+      },
+      "latency_ms": {
+        "request_to_response_p50": 1565.669,
+        "request_to_response_p95": 2641.686,
+        "server_preprocess_p50": 1402.975,
+        "server_preprocess_p95": 2399.861,
+        "model_inference_p50": 30.84,
+        "model_inference_p95": 30.99,
+        "server_total_p50": 1433.005,
+        "server_total_p95": 2430.852,
+        "client_frame_encoding_p50": 17.911
+      },
+      "throughput_requests_per_second": 0.585,
+      "request_latency_samples_excluding_one_cold_warmup": 892
+    },
+    "tuned_fusion": {
+      "model_used": "validation_tuned_fusion",
+      "samples": 893,
+      "no_match_samples": 5,
+      "prediction_coverage": 0.9944008958566629,
+      "accuracy": {
+        "top1": 0.4916013437849944,
+        "top5": 0.7133258678611423,
+        "macro_f1": 0.41848506551845777
+      },
+      "accuracy_on_predictions": {
+        "top1": 0.49436936936936937,
+        "top5": 0.7173423423423423,
+        "macro_f1": 0.41958483876108815
+      },
+      "calibration": {
+        "temperature": 0.5508384093456913,
+        "abstention_threshold": 0.18496301337335477,
+        "target_coverage": 0.8,
+        "target_coverage_population": "valid_predictions",
+        "actual_coverage": 0.7950727883538634,
+        "coverage_among_predictions": 0.7995495495495496,
+        "selective_accuracy": 0.5901408450704225,
+        "selective_macro_f1": 0.4476406133548991,
+        "raw_ece": 0.31643811315675646,
+        "calibrated_ece": 0.059931242676392917
+      },
+      "latency_ms": {
+        "request_to_response_p50": 1555.158,
+        "request_to_response_p95": 2641.686,
+        "server_preprocess_p50": 1402.555,
+        "server_preprocess_p95": 2421.466,
+        "model_inference_p50": 31.3,
+        "model_inference_p95": 34.718,
+        "server_total_p50": 1434.23,
+        "server_total_p95": 2452.731,
+        "client_frame_encoding_p50": 17.776
+      },
+      "throughput_requests_per_second": 0.591,
+      "request_latency_samples_excluding_one_cold_warmup": 892
+    }
+  },
+  "resumed_existing_sample_results": 3572,
+  "runtime_seconds_this_invocation": 0.285,
+  "raw_per_sample_path": "research_reports/webcam_handfix_validation.samples.jsonl",
+  "calibration_write_requested": true,
+  "calibration_path": "research_reports/webcam_confidence_calibration.json"
+}

@@ -1,0 +1,8 @@
+checkpoints_combined_resnet50/sign_model_best.pt filter=lfs diff=lfs merge=lfs -text
+checkpoints_fusion/fusion_viesign10k_best.pt filter=lfs diff=lfs merge=lfs -text
+checkpoints_skeleton/stgcn_dg_best_spatial_seed42_best.pt filter=lfs diff=lfs merge=lfs -text
+research_checkpoints/pose_temporal_uniform_v4/pose_temporal_uniform_v4_seed42_best.pt filter=lfs diff=lfs merge=lfs -text
+research_checkpoints/pose_temporal_uniform_v4/pose_temporal_uniform_v4_seed123_best.pt filter=lfs diff=lfs merge=lfs -text
+checkpoints_skeleton/stgcn_dg_handfix_spatial_seed42_best.pt filter=lfs diff=lfs merge=lfs -text
+research_checkpoints/pose_temporal_uniform_v4_handfix/pose_temporal_uniform_v4_seed42_best.pt filter=lfs diff=lfs merge=lfs -text
+research_checkpoints/pose_temporal_uniform_v4_handfix/pose_temporal_uniform_v4_seed123_best.pt filter=lfs diff=lfs merge=lfs -text

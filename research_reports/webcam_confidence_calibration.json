@@ -1,0 +1,33 @@
+{
+  "protocol": "Temperature scaling is fit on valid predictions on the complete validation split; thresholds target 80% coverage among valid predictions. No-hand clips remain abstentions.",
+  "models": {
+    "rgb": {
+      "temperature": 0.6549364028757702,
+      "threshold": 0.09088718588295766,
+      "target_coverage": 0.8,
+      "target_coverage_population": "valid_predictions",
+      "calibration_samples": 893
+    },
+    "uniform_pose_tcn": {
+      "temperature": 0.7592968728931986,
+      "threshold": 0.13379787986511027,
+      "target_coverage": 0.8,
+      "target_coverage_population": "valid_predictions",
+      "calibration_samples": 888
+    },
+    "uniform_pose_rgb_ensemble": {
+      "temperature": 0.5565785532994353,
+      "threshold": 0.17045880051483575,
+      "target_coverage": 0.8,
+      "target_coverage_population": "valid_predictions",
+      "calibration_samples": 888
+    },
+    "validation_tuned_fusion": {
+      "temperature": 0.5508384093456913,
+      "threshold": 0.18496301337335477,
+      "target_coverage": 0.8,
+      "target_coverage_population": "valid_predictions",
+      "calibration_samples": 888
+    }
+  }
+}

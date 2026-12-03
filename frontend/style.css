@@ -1,2 +1,79 @@
-:root{font:16px/1.5 "Inter","Segoe UI",sans-serif;color:#182f32;background:#f3f5f0;--teal:#136455;--line:#d5dfd7}
-*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0}.wrap{width:min(1080px,92%);margin:auto}header{border-bottom:1px solid var(--line);background:#fff}.head,.row,.switch{display:flex;align-items:center;gap:10px}.head{min-height:68px;justify-content:space-between}.head strong{font-size:20px;letter-spacing:-.6px}.head>span,#hint,.intro,#info,#connection,.muted{color:#526665}.mark{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:9px;background:var(--teal);color:white;margin-right:5px}main{padding:40px 0}h1{font-size:clamp(32px,5vw,54px);line-height:1.1;letter-spacing:-.05em;margin:0}h2{font-size:20px;margin:0 0 18px;letter-spacing:-.025em}.intro{margin:12px 0 26px}.grid{display:grid;grid-template-columns:1.25fr 1fr;gap:18px}.card,details{background:#fff;border:1px solid var(--line);border-radius:18px;padding:24px}.switch{background:#eff3ef;border-radius:10px;padding:4px;margin-bottom:16px}.switch button{flex:1;border:0;background:transparent}.switch [aria-pressed=true]{background:white;color:var(--teal);box-shadow:0 1px 5px #25433722}button,input,select{font:inherit;border:1px solid #b5c6bc;border-radius:9px;color:inherit;padding:9px 14px;background:white}button,summary{cursor:pointer;font-weight:600}button:disabled{opacity:.55;cursor:default}button:focus-visible,summary:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #df9418;outline-offset:2px}.primary{background:var(--teal);color:white;width:100%;border:0;margin-top:16px}#stage{aspect-ratio:16/9;background:#eaf2eb;border:1px dashed #9ab6a7;border-radius:12px;overflow:hidden;display:grid;place-items:center}#stage.drag{outline:3px solid var(--teal)}#empty{display:grid;place-items:center;gap:4px}.glyph{font-size:32px;color:var(--teal)}video{width:100%;height:100%;object-fit:contain;background:#192b29}.row{margin-top:12px;flex-wrap:wrap}label{display:block;font-weight:600;margin:16px 0 6px}select{width:100%}details{margin-top:14px;padding:16px 22px}input[type=url]{flex:1;min-width:0}#labels{line-height:2}.result{border-top:4px solid var(--teal)}.answer{font-size:32px;letter-spacing:-.035em;color:var(--teal);margin:8px 0}.warn{color:#82501b}ol{padding-left:24px}li{margin:6px 0}#output p{overflow-wrap:anywhere}@media(max-width:740px){.grid{grid-template-columns:1fr}main{padding:28px 0}.card{padding:18px}.head>span{font-size:12px}}
+:root {
+  font: 15px/1.5 "Inter", "Segoe UI", sans-serif;
+  color: #182f32;
+  background: #f3f5f0;
+  --teal: #136455;
+  --line: #d5dfd7;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+.wrap { width: min(1100px, 92%); margin: auto; }
+header { border-bottom: 1px solid var(--line); background: #fff; }
+.head, .row, .tabs { display: flex; align-items: center; gap: 10px; }
+.head { min-height: 64px; justify-content: space-between; }
+.head strong { font-size: 20px; letter-spacing: -.5px; }
+.muted { color: #526665; }
+.mark {
+  display: inline-grid; place-items: center; width: 32px; height: 32px;
+  border-radius: 9px; background: var(--teal); color: #fff; margin-right: 6px;
+}
+main { padding: 32px 0; }
+h1 { font-size: clamp(28px, 4vw, 44px); line-height: 1.15; letter-spacing: -.03em; margin: 0; }
+h2 { font-size: 19px; margin: 0 0 14px; }
+.intro { margin: 10px 0 22px; color: #526665; }
+.tabs {
+  background: #e7ede8; border-radius: 12px; padding: 5px; margin-bottom: 20px; flex-wrap: wrap;
+}
+.tab-btn {
+  flex: 1; min-width: 180px; border: 0; background: transparent; padding: 10px 14px; border-radius: 9px;
+}
+.tab-btn[aria-pressed="true"] {
+  background: #fff; color: var(--teal); box-shadow: 0 1px 5px #25433722;
+}
+.grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 18px; }
+.card, details { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 22px; }
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: end; }
+button, input, select {
+  font: inherit; border: 1px solid #b5c6bc; border-radius: 9px; color: inherit; padding: 9px 14px; background: #fff;
+}
+input[type="text"], input[type="url"], select { width: 100%; }
+button, summary { cursor: pointer; font-weight: 600; }
+button:disabled { opacity: .55; cursor: default; }
+.primary { background: var(--teal); color: #fff; width: 100%; border: 0; margin-top: 16px; padding: 11px; }
+#stage, .cam-box {
+  position: relative;
+  aspect-ratio: 16/9; background: #eaf2eb; border: 1px dashed #9ab6a7;
+  border-radius: 12px; overflow: hidden; display: grid; place-items: center;
+}
+.cam-guide {
+  position: absolute; height: 92%; aspect-ratio: 1/1;
+  border: 2px dashed rgba(255, 255, 255, 0.55); border-radius: 10px;
+  pointer-events: none; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.14);
+}
+#stage.drag { outline: 3px solid var(--teal); }
+#empty { display: grid; place-items: center; gap: 4px; text-align: center; padding: 12px; }
+.glyph { font-size: 30px; color: var(--teal); }
+video { width: 100%; height: 100%; object-fit: contain; background: #162321; }
+#camVideo.mirrored { transform: scaleX(-1); }
+.inline-option { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+.inline-option input { width: auto; margin: 0; }
+.row { margin-top: 12px; flex-wrap: wrap; }
+label { display: block; font-weight: 600; margin: 14px 0 6px; font-size: 14px; }
+details { margin-top: 14px; padding: 14px 20px; }
+.result { border-top: 4px solid var(--teal); }
+.answer { font-size: 30px; font-weight: 700; letter-spacing: -.02em; color: var(--teal); margin: 6px 0; }
+.warn { color: #8a4b08; background: #fef6e7; padding: 8px 12px; border-radius: 8px; }
+.chip { padding: 5px 10px; font-size: 13px; background: #f2f7f4; }
+.bar-wrap { background: #e6eeea; border-radius: 99px; height: 10px; overflow: hidden; margin: 6px 0 12px; }
+.bar-fill { background: var(--teal); height: 100%; transition: width .2s ease; }
+ol { padding-left: 22px; margin: 8px 0; }
+li { margin: 4px 0; }
+#camSentence { font-size: 21px; line-height: 1.4; overflow-wrap: anywhere; }
+#camSegmentChoices { align-items: stretch; }
+#camSegmentChoices button { flex: 1 1 120px; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
+#labels { line-height: 1.8; max-height: 180px; overflow-y: auto; font-size: 13px; }
+@media (max-width: 780px) {
+  .grid, .two-col { grid-template-columns: 1fr; }
+}
