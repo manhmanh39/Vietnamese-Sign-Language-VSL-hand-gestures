@@ -1208,7 +1208,7 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
     stream_smoother = WebcamStreamSmoother(confidence_threshold=CONFIDENCE_THRESHOLD)
     stream_pose_cache = (
         WebcamPoseSessionCache(
-            svc._create_holistic,
+            svc._create_realtime_holistic,
             svc._extract_keypoints,
             svc._close_holistic_tracker,
         )

@@ -424,7 +424,7 @@ ui.camStreamBtn.onclick = () => {
     }
     ctx.drawImage(ui.camVideo, 0, 0, captureWidth, captureHeight);
     ctx.restore();
-    const frame = ui.camCanvas.toDataURL('image/jpeg', 0.9);
+    const frame = ui.camCanvas.toDataURL('image/jpeg', 0.75);
     camBuffer.push(frame);
     if (camSegmentRecording) {
       if (camSegmentFrames.length < camSegmentMaxFrames) {
@@ -435,14 +435,14 @@ ui.camStreamBtn.onclick = () => {
       }
     }
     camFrameTimes.push(performance.now());
-    if (camBuffer.length > 48) {
+    if (camBuffer.length > 36) {
       camBuffer.shift();
       camFrameTimes.shift();
     }
   }, Math.round(1000 / camCaptureFps));
 
   const inferId = setInterval(async () => {
-    if (camBusy || camSegmentBusy || camBuffer.length < 24) return;
+    if (camBusy || camSegmentBusy || camBuffer.length < 20) return;
     if (camSegmentRecording && !camHandsAutoActive) return;
     camBusy = true;
     try {
@@ -502,29 +502,41 @@ ui.camStreamBtn.onclick = () => {
     } finally {
       camBusy = false;
     }
-  }, 200);
+  }, 500);
 
   camTimer = { captureId, inferId };
 };
 
 async function runOneQuickSegment() {
-  if (!camTimer || camSegmentRecording || camSegmentBusy) return;
+  if (!camTimer || camSegmentBusy) return;
+  if (camHandsAutoActive) {
+    camHandsAutoActive = false;
+    camSegmentRecording = false;
+    camSegmentFrames = [];
+  }
+  if (camSegmentRecording) return;
   ui.camSegmentQuick.disabled = true;
   ui.camSegmentStart.disabled = true;
   ui.camSegmentChoices.replaceChildren();
-  for (const sec of [3, 2, 1]) {
+  try {
+    for (const sec of [3, 2, 1]) {
+      if (!camTimer) return;
+      ui.camSegmentStatus.textContent = `Chuẩn bị vào khung hình... ${sec}`;
+      await new Promise(r => setTimeout(r, 600));
+    }
     if (!camTimer) return;
-    ui.camSegmentStatus.textContent = `Chuẩn bị vào khung hình... ${sec}`;
-    await new Promise(r => setTimeout(r, 700));
-  }
-  if (!camTimer) return;
-  camSegmentFrames = [];
-  camSegmentRecording = true;
-  ui.camSegmentFinish.disabled = false;
-  ui.camSegmentStatus.textContent = '● ĐANG QUAY (2.5 giây) — thực hiện ký hiệu ngay!';
-  await new Promise(r => setTimeout(r, 2500));
-  if (camSegmentRecording && !camSegmentBusy) {
-    await ui.camSegmentFinish.onclick();
+    camSegmentFrames = [];
+    camSegmentRecording = true;
+    ui.camSegmentFinish.disabled = false;
+    ui.camSegmentStatus.textContent = '● ĐANG QUAY (2.5 giây) — thực hiện ký hiệu ngay!';
+    await new Promise(r => setTimeout(r, 2500));
+    if (camSegmentRecording && !camSegmentBusy) {
+      await ui.camSegmentFinish.onclick();
+    }
+  } finally {
+    if (!camSegmentRecording && !camSegmentBusy && ui.camSegmentQuick) {
+      ui.camSegmentQuick.disabled = !camTimer;
+    }
   }
 }
 
