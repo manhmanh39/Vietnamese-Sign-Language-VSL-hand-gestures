@@ -32,6 +32,13 @@ let camCaptureFps = 20;
 let camPoseFrameStride = 4;
 let camSegmentMaxFrames = 240;
 let camAutoLoop = false;
+let camHandsAutoActive = false;
+
+function getAllowedGlosses() {
+  if (!ui.camFilterEnabled?.checked) return null;
+  const raw = (ui.camFilterList?.value || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+  return raw.length ? raw : null;
+}
 
 function renderCamSentence() {
   ui.camSentence.textContent = camSentence.length
@@ -116,6 +123,7 @@ function stopWebcam() {
   camSegmentRecording = false;
   camSegmentBusy = false;
   camAutoLoop = false;
+  camHandsAutoActive = false;
   camSegmentFrames = [];
   ui.camSegmentStart.disabled = true;
   if (ui.camSegmentQuick) ui.camSegmentQuick.disabled = true;
@@ -432,18 +440,39 @@ ui.camStreamBtn.onclick = () => {
   }, Math.round(1000 / camCaptureFps));
 
   const inferId = setInterval(async () => {
-    if (camBusy || camSegmentBusy || camSegmentRecording || camBuffer.length < 24) return;
+    if (camBusy || camSegmentBusy || camBuffer.length < 24) return;
+    if (camSegmentRecording && !camHandsAutoActive) return;
     camBusy = true;
     try {
       const base = backend(ui.url.value);
       const requestStarted = performance.now();
       const newestFrameCapturedAt = camFrameTimes[camFrameTimes.length - 1];
+      const allowedGlosses = getAllowedGlosses();
       const data = await request(base, 'webcam/stream', {
         frames: [...camBuffer],
         model: ui.camModel.value,
         session_id: sessionId,
         pose_frame_stride: camPoseFrameStride,
+        ...(allowedGlosses ? { allowed_glosses: allowedGlosses } : {}),
       }, null, true);
+      if (ui.camAutoHands?.checked && data.detected_hands) {
+        const anyHand = Boolean(data.detected_hands.left || data.detected_hands.right);
+        if (anyHand && !camSegmentRecording && !camHandsAutoActive) {
+          camHandsAutoActive = true;
+          camSegmentFrames = [...camBuffer.slice(-10)];
+          camSegmentRecording = true;
+          ui.camSegmentStatus.textContent = '● Phát hiện giơ tay — đang tự động ghi ký hiệu...';
+        } else if (!anyHand && camHandsAutoActive && camSegmentRecording) {
+          camHandsAutoActive = false;
+          if (camSegmentFrames.length >= 10) {
+            ui.camSegmentStatus.textContent = 'Đã hạ tay — đang chấm điểm đoạn vừa ký...';
+            setTimeout(() => { if (camSegmentRecording && !camSegmentBusy) ui.camSegmentFinish.onclick(); }, 0);
+          } else {
+            camSegmentRecording = false;
+            camSegmentFrames = [];
+          }
+        }
+      }
       const displayedAt = performance.now();
       const roundTripMs = Math.round(displayedAt - requestStarted);
       const newestFrameToTextMs = Math.round(displayedAt - newestFrameCapturedAt);
@@ -561,6 +590,7 @@ ui.camSegmentFinish.onclick = async () => {
     const poseFrames = sampledPoseFrames.length >= 3
       ? sampledPoseFrames
       : sourceFrames;
+    const allowedGlosses = getAllowedGlosses();
     const data = await request(
       backend(ui.url.value),
       'webcam/predict-frames',
@@ -569,6 +599,7 @@ ui.camSegmentFinish.onclick = async () => {
         pose_frames: poseFrames,
         model: ui.camModel.value,
         reset_pose_tracker: true,
+        ...(allowedGlosses ? { allowed_glosses: allowedGlosses } : {}),
       },
       null,
       true,

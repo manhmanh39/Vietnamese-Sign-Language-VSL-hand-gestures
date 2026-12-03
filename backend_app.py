@@ -535,6 +535,7 @@ class VSLBackendService:
         pose_frames_rgb: Optional[np.ndarray] = None,
         pose_keypoints: Optional[np.ndarray] = None,
         reject_no_hands: bool = False,
+        allowed_glosses: Optional[List[str]] = None,
     ) -> Dict:
         t0 = time.perf_counter()
         rgb_tensor = (
@@ -725,6 +726,18 @@ class VSLBackendService:
         if self.device.type == "cuda":
             torch.cuda.synchronize(self.device)
         finished = time.perf_counter()
+        if allowed_glosses:
+            allowed_indices = [
+                self.class_to_idx[g.strip().lower()]
+                for g in allowed_glosses
+                if isinstance(g, str) and g.strip().lower() in self.class_to_idx
+            ]
+            if allowed_indices:
+                mask = np.zeros_like(probs)
+                mask[allowed_indices] = 1.0
+                masked = probs * mask
+                if masked.sum() > 0:
+                    probs = masked / masked.sum()
         raw_probs = probs.copy()
         calibration = self.confidence_calibration.get(
             used_model,
@@ -1195,7 +1208,7 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
     stream_smoother = WebcamStreamSmoother(confidence_threshold=CONFIDENCE_THRESHOLD)
     stream_pose_cache = (
         WebcamPoseSessionCache(
-            svc._create_realtime_holistic,
+            svc._create_holistic,
             svc._extract_keypoints,
             svc._close_holistic_tracker,
         )
@@ -1516,6 +1529,7 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
                 include_scores=bool(data.get("include_scores", False)),
                 pose_frames_rgb=pose_frames_rgb,
                 reject_no_hands=True,
+                allowed_glosses=data.get("allowed_glosses"),
             )
             res["frames_received"] = len(frames_rgb)
             res["pose_frames_received"] = len(pose_frames_rgb)
@@ -1581,12 +1595,14 @@ def create_app(service: Optional[VSLBackendService] = None) -> Flask:
                     model_type=model_type,
                     pose_keypoints=pose_keypoints,
                     reject_no_hands=True,
+                    allowed_glosses=data.get("allowed_glosses"),
                 )
             else:
                 prediction = svc.predict_from_rgb_frames(
                     frames_rgb,
                     model_type=model_type,
                     reject_no_hands=True,
+                    allowed_glosses=data.get("allowed_glosses"),
                 )
             if pose_keypoints is not None:
                 prediction["pose_extraction_latency_ms"] = round(pose_extraction_ms, 2)
