@@ -132,7 +132,14 @@
           <button id="camStopBtn" hidden>Dừng</button>
         </div>
         <label class="inline-option"><input id="camMirror" type="checkbox"> Lật gương hình gửi vào model</label>
-        <label class="inline-option"><input id="camAutoHands" type="checkbox" checked> Tự động ghi khi giơ tay, hạ tay tự đoán</label>
+        <label class="inline-option"><input id="camAutoHands" type="checkbox" checked> Tự động ghi khi giơ tay, hạ tay
+          tự đoán</label>
+        <label class="inline-option"><input id="camFilterEnabled" type="checkbox" checked> Giới hạn nhóm từ demo</label>
+        <input id="camFilterList" type="text"
+          value="chúc mừng, dây điện, hiểu, h, yếu, màn, màu trắng, thường xuyên, con chuột, mùa xuân"
+          placeholder="Nhập các từ cách nhau bằng dấu phẩy..." style="margin-top:6px;">
+        <label class="inline-option"><input id="camFilterEnabled" type="checkbox" checked> Giới hạn nhóm từ demo (tăng độ chính xác)</label>
+        <input id="camFilterList" type="text" value="chúc mừng, dây điện, hiểu, h, yếu, màn, màu trắng, thường xuyên, con chuột, mùa xuân" placeholder="Nhập các từ cách nhau bằng dấu phẩy..." style="margin-top:6px;">
         <label for="camModel">Mô hình real-time</label>
         <select id="camModel">
           <option value="pose" selected>2-seed Pose TCN (Khuyên dùng cho Webcam)</option>
