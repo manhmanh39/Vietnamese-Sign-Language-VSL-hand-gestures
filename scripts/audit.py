@@ -101,6 +101,23 @@ def check_fusion_provenance(weights_path, metrics_path):
     )
 
 
+def check_class_coverage(manifest):
+    label_col = "class_id" if "class_id" in manifest.columns else ("label_idx" if "label_idx" in manifest.columns else "label")
+    total_classes = int(manifest[label_col].nunique())
+    per_split = {
+        split: int(manifest[manifest["split"] == split][label_col].nunique())
+        for split in ("train", "val", "test")
+        if split in set(manifest["split"])
+    }
+    val_missing = total_classes - per_split.get("val", 0)
+    detail = (
+        f"total={total_classes}, "
+        + ", ".join(f"{k}={v}" for k, v in per_split.items())
+        + f" (val missing {val_missing} classes; Macro-F1 must pass full labels)"
+    )
+    return per_split.get("train", 0) == total_classes, detail
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", type=Path, default=ROOT / "data/processed/islr_manifest.csv")
@@ -137,6 +154,10 @@ def main():
     checks.append((
         "Fusion is selected on validation and applied unchanged to test",
         *check_fusion_provenance(args.fusion_weights, args.fusion_metrics),
+    ))
+    checks.append((
+        "Manifest class coverage across splits",
+        *check_class_coverage(manifest),
     ))
 
     lines = ["# Evaluation audit", ""]

@@ -68,7 +68,13 @@ def load_features(df):
 def metrics(probabilities, labels):
     predictions = probabilities.argmax(dim=1)
     top = probabilities.topk(5, dim=1).indices
-    _, _, macro_f1, _ = precision_recall_fscore_support(labels.numpy(), predictions.numpy(), average="macro", zero_division=0)
+    _, _, macro_f1, _ = precision_recall_fscore_support(
+        labels.numpy(),
+        predictions.numpy(),
+        labels=np.arange(probabilities.shape[1]),
+        average="macro",
+        zero_division=0,
+    )
     return {
         "top1": round(float((predictions == labels).float().mean()), 6),
         "top3": round(float((top[:, :3] == labels[:, None]).any(dim=1).float().mean()), 6),
